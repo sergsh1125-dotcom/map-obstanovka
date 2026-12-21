@@ -129,6 +129,9 @@ if "lat_input" not in st.session_state:
 if "lng_input" not in st.session_state:
     st.session_state.lng_input = st.session_state.captured_lng
 
+if "sync_coords" not in st.session_state:
+    st.session_state.sync_coords = False
+
 
 # ============================================================
 # ВОССТАНОВЛЕНИЕ СОСТОЯНИЯ КАРТЫ
@@ -155,6 +158,7 @@ if "clear_all" in st.query_params:
     st.session_state.captured_lng = 30.5200
     st.session_state.lat_input = 50.4500
     st.session_state.lng_input = 30.5200
+    st.session_state.sync_coords = False
     st.query_params.clear()
     st.rerun()
 
@@ -180,12 +184,15 @@ if "delete_point_idx" in st.query_params:
 
 if "click_lat" in st.query_params and "click_lng" in st.query_params:
     try:
-        new_lat = float(st.query_params["click_lat"])
-        new_lng = float(st.query_params["click_lng"])
-        st.session_state.captured_lat = new_lat
-        st.session_state.captured_lng = new_lng
-        st.session_state.lat_input = new_lat
-        st.session_state.lng_input = new_lng
+        new_lat = round(float(st.query_params["click_lat"]), 5)
+        new_lng = round(float(st.query_params["click_lng"]), 5)
+        if (
+            new_lat != st.session_state.captured_lat
+            or new_lng != st.session_state.captured_lng
+        ):
+            st.session_state.captured_lat = new_lat
+            st.session_state.captured_lng = new_lng
+            st.session_state.sync_coords = True
         del st.query_params["click_lat"]
         del st.query_params["click_lng"]
     except (ValueError, TypeError):
@@ -219,6 +226,11 @@ with col_gui:
         """,
         unsafe_allow_html=True,
     )
+
+    if st.session_state.sync_coords:
+        st.session_state.lat_input = st.session_state.captured_lat
+        st.session_state.lng_input = st.session_state.captured_lng
+        st.session_state.sync_coords = False
 
     with st.expander("➕ Параметри точки вимірювання", expanded=True):
 
@@ -256,16 +268,32 @@ with col_gui:
         st.caption(f"📅 Дата фіксації (авто): {m_date}")
 
         if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
-            st.session_state.rkhb_points.append(
-                {
-                    "lat": float(m_lat),
-                    "lng": float(m_lon),
-                    "label": lbl,
-                    "date": m_date,
-                    "icon": ico,
-                }
+            new_lat = round(float(m_lat), 5)
+            new_lng = round(float(m_lon), 5)
+
+            duplicate = any(
+                round(float(p.get("lat", 0)), 5) == new_lat
+                and round(float(p.get("lng", 0)), 5) == new_lng
+                and p.get("label") == lbl
+                and p.get("date") == m_date
+                for p in st.session_state.rkhb_points
             )
-            st.rerun()
+
+            if duplicate:
+                st.warning("Така точка з цими координатами й датою вже додана.")
+            else:
+                st.session_state.rkhb_points.append(
+                    {
+                        "lat": new_lat,
+                        "lng": new_lng,
+                        "label": lbl,
+                        "date": m_date,
+                        "icon": ico,
+                    }
+                )
+                st.session_state.captured_lat = new_lat
+                st.session_state.captured_lng = new_lng
+                st.rerun()
 
     st.divider()
 
@@ -319,8 +347,8 @@ with col_gui:
 
                         st.session_state.rkhb_points.append(
                             {
-                                "lat": float(row[lat_col]),
-                                "lng": float(row[lng_col]),
+                                "lat": round(float(row[lat_col]), 5),
+                                "lng": round(float(row[lng_col]), 5),
                                 "label": label_text,
                                 "date": date_text,
                                 "icon": icon_url,
@@ -339,11 +367,12 @@ with col_gui:
     if st.session_state.rkhb_points:
         pts_only = [p for p in st.session_state.rkhb_points if "lat" in p]
         if pts_only:
-            df_view = pd.DataFrame(pts_only)
+            df_view = pd.DataFrame(pts_only).copy()
+            df_view.insert(0, "№", range(1, len(df_view) + 1))
             st.dataframe(
-                df_view[["date", "label", "lat", "lng"]],
+                df_view[["№", "date", "label", "lat", "lng"]],
                 use_container_width=True,
-                height=110,
+                height=140,
             )
 
 
@@ -415,7 +444,8 @@ html, body {
 .cbrn-military-lbl {
     font-family: Arial, sans-serif; font-size: 12px; font-weight: bold;
     color: #000 !important; text-align: center; display: inline-block;
-    white-space: nowrap; line-height: 1.3; background: transparent !important;
+    white-space: nowrap; line-height: 1.3; background: rgba(255,255,255,0.8) !important;
+    padding: 1px 4px; border-radius: 3px;
 }
 .cbrn-line-divider { border-bottom: 2px solid #000 !important; width: 100%; display: block; margin: 2px 0; }
 .cbrn-date-sub { font-size: 11px; font-weight: bold; color: #000 !important; display: block; }
@@ -621,6 +651,7 @@ function attachRemovalClick(layer, pointIndex) {
 }
 
 var inputPoints = DATA_FROM_PYTHON;
+var coordCounts = {};
 if (Array.isArray(inputPoints)) {
     inputPoints.forEach(function(pt, index) {
         var dateStr = pt.date || "Базові дані";
@@ -629,12 +660,23 @@ if (Array.isArray(inputPoints)) {
             layerControl.addOverlay(dateLayers[dateStr], "📅 " + dateStr);
         }
         if (pt.lat !== undefined && pt.lng !== undefined) {
-            var marker = L.marker([pt.lat, pt.lng], {
+            var key = Number(pt.lat).toFixed(5) + "_" + Number(pt.lng).toFixed(5) + "_" + dateStr;
+            var dupIdx = coordCounts[key] || 0;
+            coordCounts[key] = dupIdx + 1;
+
+            var spreadLng = pt.lng + (dupIdx === 0 ? 0 : (dupIdx % 2 === 1 ? 0.0003 * Math.ceil(dupIdx / 2) : -0.0003 * Math.ceil(dupIdx / 2)));
+
+            var marker = L.marker([pt.lat, spreadLng], {
                 icon: L.icon({ iconUrl: pt.icon, iconSize: [32, 32], iconAnchor: [16, 16] })
             });
             marker.__rkhbPoint = true;
-            var labelHtml = "<div class='cbrn-military-lbl'><span>" + pt.label + "</span><div class='cbrn-line-divider'></div><span class='cbrn-date-sub'>" + dateStr + "</span></div>";
-            marker.bindTooltip(labelHtml, { permanent: true, direction: 'bottom', offset: [0, 16], className: 'leaflet-div-icon' });
+            var labelHtml = "<div class='cbrn-military-lbl'><span>#" + (index + 1) + " " + pt.label + "</span><div class='cbrn-line-divider'></div><span class='cbrn-date-sub'>" + dateStr + "</span></div>";
+            marker.bindTooltip(labelHtml, {
+                permanent: true,
+                direction: dupIdx % 2 === 0 ? 'bottom' : 'top',
+                offset: [0, dupIdx % 2 === 0 ? 16 + dupIdx * 10 : -16 - dupIdx * 10],
+                className: 'leaflet-div-icon'
+            });
             attachRemovalClick(marker, index);
             marker.addTo(dateLayers[dateStr]);
         }
