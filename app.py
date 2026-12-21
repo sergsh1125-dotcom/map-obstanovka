@@ -670,7 +670,7 @@ if (Array.isArray(inputPoints)) {
                 icon: L.icon({ iconUrl: pt.icon, iconSize: [32, 32], iconAnchor: [16, 16] })
             });
             marker.__rkhbPoint = true;
-            var labelHtml = "<div class='cbrn-military-lbl'><span>#" + (index + 1) + " " + pt.label + "</span><div class='cbrn-line-divider'></div><span class='cbrn-date-sub'>" + dateStr + "</span></div>";
+var labelHtml = "<div class='cbrn-military-lbl'><span>№" + (index + 1) + " " + pt.label + "</span><div class='cbrn-line-divider'></div><span class='cbrn-date-sub'>" + dateStr + "</span></div>";
             marker.bindTooltip(labelHtml, {
                 permanent: true,
                 direction: dupIdx % 2 === 0 ? 'bottom' : 'top',
