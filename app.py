@@ -3292,6 +3292,78 @@ document.getElementById(
 
 
 // ============================================================
+// ПЕЧАТЬ
+// ============================================================
+
+document.getElementById(
+    'printBtn'
+).onclick = function() {
+
+    window.print();
+
+};// ============================================================
+// МЕТЕО
+// ============================================================
+
+document.getElementById(
+    'applyMeteoBtn'
+).onclick = function() {
+
+
+    var windFromDeg =
+        parseFloat(
+            document.getElementById(
+                'windInput'
+            ).value
+        )
+        ||
+        0;
+
+
+    var windSpeed =
+        parseFloat(
+            document.getElementById(
+                'windSpeedInput'
+            ).value
+        )
+        ||
+        0;
+
+
+    var blowToDeg =
+        (
+            windFromDeg +
+            180
+        )
+        %
+        360;
+
+
+    document.getElementById(
+        'arrow'
+    ).style.transform =
+        'rotate(' +
+        blowToDeg +
+        'deg)';
+
+
+    document.getElementById(
+        'degInfo'
+    ).innerText =
+        windFromDeg +
+        '°';
+
+
+    document.getElementById(
+        'speedInfo'
+    ).innerText =
+        windSpeed +
+        ' м/с';
+
+};
+
+
+// ============================================================
 // ЭКСПОРТ HTML
 // ============================================================
 
