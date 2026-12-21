@@ -1288,22 +1288,6 @@ body {
         </button>
 
 
-        <!-- HTML вместо PNG -->
-
-        <button
-            class="panel-btn"
-            style="
-                background:#c8e6c9;
-                border-color:#388e3c;
-                margin-left:15px;
-            "
-            id="htmlBtn">
-
-            🌐 Зберегти HTML
-
-        </button>
-
-
         <button
             class="panel-btn"
             style="
