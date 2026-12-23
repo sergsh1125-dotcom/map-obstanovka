@@ -297,7 +297,7 @@ with col_gui:
         m_date = datetime.now().strftime("%d.%m.%Y")
         st.caption(f"📅 Дата фіксації (авто): {m_date}")
 
-       if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
+        if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
             new_lat = round(float(m_lat), 6)
             new_lng = round(float(m_lon), 6)
 
