@@ -150,6 +150,14 @@ if "lng_input" not in st.session_state:
 if "last_click_nonce" not in st.session_state:
     st.session_state.last_click_nonce = ""
 
+# Після кліку по карті координати карти мають пріоритет над старими
+# значеннями number_input. Ручне редагування після кліку перемикає режим.
+if "coords_from_map" not in st.session_state:
+    st.session_state.coords_from_map = True
+
+def _manual_coords_changed():
+    st.session_state.coords_from_map = False
+
 # Версія ключів полів координат: новий клік створює нові віджети,
 # щоб Streamlit не відновлював попередні значення number_input.
 if "coord_widget_version" not in st.session_state:
@@ -211,6 +219,7 @@ if "clear_all" in st.query_params:
     st.session_state.coord_seed_lat = 50.45000
     st.session_state.coord_seed_lng = 30.52000
     st.session_state.last_click_nonce = ""
+    st.session_state.coords_from_map = True
     st.session_state.map_center = [48.3, 31.1]
     st.session_state.map_zoom = 6
     st.query_params.clear()
@@ -267,12 +276,15 @@ if "click_lat" in st.query_params and "click_lng" in st.query_params:
             st.session_state.captured_lng = new_lng
             st.session_state.lat_input = new_lat
             st.session_state.lng_input = new_lng
+            # Нові ключі гарантують, що Streamlit не підставить значення
+            # попереднього number_input після кліку по карті.
             st.session_state.coord_widget_version += 1
             _coord_v = st.session_state.coord_widget_version
             st.session_state[f"lat_input_{_coord_v}"] = new_lat
             st.session_state[f"lng_input_{_coord_v}"] = new_lng
             st.session_state.coord_seed_lat = new_lat
             st.session_state.coord_seed_lng = new_lng
+            st.session_state.coords_from_map = True
             if click_nonce:
                 st.session_state.last_click_nonce = click_nonce
             st.rerun()
@@ -330,12 +342,14 @@ with col_gui:
             "Широта (Lat)",
             format="%.5f",
             key=_lat_key,
+            on_change=_manual_coords_changed,
         )
 
         m_lon = st.number_input(
             "Довгота (Lon)",
             format="%.5f",
             key=_lng_key,
+            on_change=_manual_coords_changed,
         )
 
         if m_type == "Радіоактивне":
@@ -354,15 +368,16 @@ with col_gui:
         st.caption(f"📅 Дата фіксації (авто): {m_date}")
 
         if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
-            # Якщо користувач вручну змінив поля — беремо ручні значення.
-            # Якщо поля не редагувалися після кліку — беремо координати кліку
-            # безпосередньо зі стану карти, а не зі значень віджета.
-            _lat_widget_value = float(st.session_state.get(_lat_key, m_lat))
-            _lng_widget_value = float(st.session_state.get(_lng_key, m_lon))
-            _manual_lat = abs(_lat_widget_value - float(st.session_state.coord_seed_lat)) > 0.000001
-            _manual_lng = abs(_lng_widget_value - float(st.session_state.coord_seed_lng)) > 0.000001
-            new_lat = round(_lat_widget_value if _manual_lat else float(st.session_state.captured_lat), 5)
-            new_lng = round(_lng_widget_value if _manual_lng else float(st.session_state.captured_lng), 5)
+            # Пріоритет джерела координат визначається подією, а не
+            # порівнянням чисел зі старими значеннями віджетів.
+            # Після кліку використовуємо координати кліку; якщо оператор
+            # після цього вручну змінив будь-яке поле — використовуємо поля.
+            if st.session_state.coords_from_map:
+                new_lat = round(float(st.session_state.captured_lat), 5)
+                new_lng = round(float(st.session_state.captured_lng), 5)
+            else:
+                new_lat = round(float(st.session_state.get(_lat_key, m_lat)), 5)
+                new_lng = round(float(st.session_state.get(_lng_key, m_lon)), 5)
 
             st.session_state.rkhb_points.append(
                 {
@@ -378,6 +393,11 @@ with col_gui:
             st.session_state.captured_lng = new_lng
             st.session_state.coord_seed_lat = new_lat
             st.session_state.coord_seed_lng = new_lng
+            st.session_state.coords_from_map = True
+            st.session_state.coord_widget_version += 1
+            _next_v = st.session_state.coord_widget_version
+            st.session_state[f"lat_input_{_next_v}"] = new_lat
+            st.session_state[f"lng_input_{_next_v}"] = new_lng
             st.rerun()
 
     st.divider()
