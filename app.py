@@ -265,41 +265,44 @@ with col_gui:
 
     st.subheader("ПУЛЬТ УПРАВЛІННЯ")
 
-    if st.session_state.clicked_coords is not None:
-        c_lat = float(st.session_state.clicked_coords["lat"])
-        c_lng = float(st.session_state.clicked_coords["lng"])
+    clicked = st.session_state.clicked_coords
+    has_click = clicked is not None
 
-        st.markdown(
-            f"""
-            <div id='pythonCoordBox' class='coord-box'>
-            📍 {c_lat:.6f} , {c_lng:.6f}
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+    c_lat = float(clicked["lat"]) if has_click else float(st.session_state.manual_lat)
+    c_lng = float(clicked["lng"]) if has_click else float(st.session_state.manual_lon)
 
-        btn_c1, btn_c2 = st.columns(2)
-        if btn_c1.button("Вставити координати у форму", use_container_width=True, key="insert_click_coords"):
-            st.session_state.manual_lat = round(c_lat, 6)
-            st.session_state.manual_lon = round(c_lng, 6)
-            st.session_state.coord_widget_version += 1
-            _v = st.session_state.coord_widget_version
-            st.session_state[f"lat_input_{_v}"] = round(c_lat, 6)
-            st.session_state[f"lng_input_{_v}"] = round(c_lng, 6)
-            st.rerun()
+    st.markdown(
+        f"""
+        <div id='pythonCoordBox' class='coord-box'>
+        📍 {c_lat:.6f} , {c_lng:.6f}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
-        if btn_c2.button("Виключити маркер", use_container_width=True, key="clear_click_marker"):
-            st.session_state.clicked_coords = None
-            st.rerun()
-    else:
-        st.markdown(
-            f"""
-            <div id='pythonCoordBox' class='coord-box'>
-            📍 {float(st.session_state.manual_lat):.6f} , {float(st.session_state.manual_lon):.6f}
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+    btn_c1, btn_c2 = st.columns(2)
+    if btn_c1.button(
+        "Вставити у форму",
+        use_container_width=True,
+        disabled=not has_click,
+        key="insert_click_coords",
+    ):
+        st.session_state.manual_lat = round(c_lat, 6)
+        st.session_state.manual_lon = round(c_lng, 6)
+        st.session_state.coord_widget_version += 1
+        _v = st.session_state.coord_widget_version
+        st.session_state[f"lat_input_{_v}"] = round(c_lat, 6)
+        st.session_state[f"lng_input_{_v}"] = round(c_lng, 6)
+        st.rerun()
+
+    if btn_c2.button(
+        "Виключити маркер",
+        use_container_width=True,
+        disabled=not has_click,
+        key="clear_click_marker",
+    ):
+        st.session_state.clicked_coords = None
+        st.rerun()
 
     st.markdown(
         """
