@@ -24,7 +24,7 @@ st.markdown(
 .main .block-container {
     max-width: 100% !important;
     padding-top: 0.5rem !important;
-    padding-bottom: 0rem !important;
+    padding-bottom: 1.5rem !important;
     padding-left: 1rem !important;
     padding-right: 1rem !important;
 }
@@ -120,7 +120,7 @@ SRC_RADIOACTIVE_SITE = get_gh_svg_url("radioactive_site.svg")
 
 
 # ============================================================
-# SESSION STATE
+# SESSION STATE (МЕХАНІЗМ КЛІКУ ЯК У КАРТІ ХІМІЧНОЇ ОБСТАНОВКИ)
 # ============================================================
 
 if "rkhb_points" not in st.session_state:
@@ -133,22 +133,18 @@ for _point in st.session_state.rkhb_points:
 if "map_objects" not in st.session_state:
     st.session_state.map_objects = []
 
-if "captured_lat" not in st.session_state:
-    st.session_state.captured_lat = 50.45000
-
-if "captured_lng" not in st.session_state:
-    st.session_state.captured_lng = 30.52000
+# Тимчасовий маркер кліку (аналог clicked_coords у карті хімічної обстановки)
+if "clicked_coords" not in st.session_state:
+    st.session_state.clicked_coords = None
 
 if "last_click_nonce" not in st.session_state:
     st.session_state.last_click_nonce = ""
 
-if "coords_from_map" not in st.session_state:
-    st.session_state.coords_from_map = False
+if "manual_lat" not in st.session_state:
+    st.session_state.manual_lat = 50.450000
 
-
-def _manual_coords_changed():
-    st.session_state.coords_from_map = False
-
+if "manual_lon" not in st.session_state:
+    st.session_state.manual_lon = 30.520000
 
 if "coord_widget_version" not in st.session_state:
     st.session_state.coord_widget_version = 0
@@ -167,13 +163,13 @@ if "map_zoom" not in st.session_state:
 if "clear_all" in st.query_params:
     st.session_state.rkhb_points = []
     st.session_state.map_objects = []
-    st.session_state.captured_lat = 50.45000
-    st.session_state.captured_lng = 30.52000
-    st.session_state.coord_widget_version += 1
-    st.session_state[f"lat_input_{st.session_state.coord_widget_version}"] = 50.45000
-    st.session_state[f"lng_input_{st.session_state.coord_widget_version}"] = 30.52000
+    st.session_state.clicked_coords = None
     st.session_state.last_click_nonce = ""
-    st.session_state.coords_from_map = False
+    st.session_state.manual_lat = 50.450000
+    st.session_state.manual_lon = 30.520000
+    st.session_state.coord_widget_version += 1
+    st.session_state[f"lat_input_{st.session_state.coord_widget_version}"] = 50.450000
+    st.session_state[f"lng_input_{st.session_state.coord_widget_version}"] = 30.520000
     st.session_state.map_center = [48.3, 31.1]
     st.session_state.map_zoom = 6
     st.query_params.clear()
@@ -229,13 +225,13 @@ if "delete_point_id" in st.query_params or "delete_point_idx" in st.query_params
 
 
 # ============================================================
-# КООРДИНАТИ КЛІКУ ПО КАРТІ (ДО 5 ЗНАКІВ + CLICK_NONCE)
+# ФІКСАЦІЯ КООРДИНАТ КЛІКУ (БЕЗ АВТОНАНЕСЕННЯ ТОЧКИ)
 # ============================================================
 
 if "click_lat" in st.query_params and "click_lng" in st.query_params:
     try:
-        new_lat = round(float(st.query_params["click_lat"]), 5)
-        new_lng = round(float(st.query_params["click_lng"]), 5)
+        new_lat = round(float(st.query_params["click_lat"]), 6)
+        new_lng = round(float(st.query_params["click_lng"]), 6)
         click_nonce = str(st.query_params.get("click_nonce", "")).strip()
 
         del st.query_params["click_lat"]
@@ -244,20 +240,16 @@ if "click_lat" in st.query_params and "click_lng" in st.query_params:
             del st.query_params["click_nonce"]
 
         if -90 <= new_lat <= 90 and -180 <= new_lng <= 180:
+            prev = st.session_state.clicked_coords
             coords_changed = (
-                abs(new_lat - st.session_state.captured_lat) > 1e-6
-                or abs(new_lng - st.session_state.captured_lng) > 1e-6
+                prev is None
+                or abs(new_lat - float(prev["lat"])) > 1e-7
+                or abs(new_lng - float(prev["lng"])) > 1e-7
             )
             nonce_changed = bool(click_nonce) and click_nonce != st.session_state.last_click_nonce
 
             if coords_changed or nonce_changed:
-                st.session_state.captured_lat = new_lat
-                st.session_state.captured_lng = new_lng
-                st.session_state.coord_widget_version += 1
-                _coord_v = st.session_state.coord_widget_version
-                st.session_state[f"lat_input_{_coord_v}"] = new_lat
-                st.session_state[f"lng_input_{_coord_v}"] = new_lng
-                st.session_state.coords_from_map = True
+                st.session_state.clicked_coords = {"lat": new_lat, "lng": new_lng}
                 if click_nonce:
                     st.session_state.last_click_nonce = click_nonce
                 st.rerun()
@@ -266,34 +258,60 @@ if "click_lat" in st.query_params and "click_lng" in st.query_params:
 
 
 # ============================================================
-# ПРАВА ПАНЕЛЬ
+# ПРАВА ПАНЕЛЬ (ПУЛЬТ УПРАВЛІННЯ)
 # ============================================================
 
 with col_gui:
 
-    st.subheader("ПАНЕЛЬ УПРАВЛІННЯ")
+    st.subheader("ПУЛЬТ УПРАВЛІННЯ")
+
+    if st.session_state.clicked_coords is not None:
+        c_lat = float(st.session_state.clicked_coords["lat"])
+        c_lng = float(st.session_state.clicked_coords["lng"])
+
+        st.markdown(
+            f"""
+            <div id='pythonCoordBox' class='coord-box'>
+            📍 {c_lat:.6f} , {c_lng:.6f}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        btn_c1, btn_c2 = st.columns(2)
+        if btn_c1.button("Вставити координати у форму", use_container_width=True, key="insert_click_coords"):
+            st.session_state.manual_lat = round(c_lat, 6)
+            st.session_state.manual_lon = round(c_lng, 6)
+            st.session_state.coord_widget_version += 1
+            _v = st.session_state.coord_widget_version
+            st.session_state[f"lat_input_{_v}"] = round(c_lat, 6)
+            st.session_state[f"lng_input_{_v}"] = round(c_lng, 6)
+            st.rerun()
+
+        if btn_c2.button("Виключити маркер", use_container_width=True, key="clear_click_marker"):
+            st.session_state.clicked_coords = None
+            st.rerun()
+    else:
+        st.markdown(
+            f"""
+            <div id='pythonCoordBox' class='coord-box'>
+            📍 {float(st.session_state.manual_lat):.6f} , {float(st.session_state.manual_lon):.6f}
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
     st.markdown(
         """
         <div class='info-text'>
-        ℹ️ Для нанесення точки РХБ забруднення вручну
-        клікніть у визначеній точці на карті та введіть показники.
+        ℹ️ Клікніть по карті, щоб встановити червоний маркер-приціл,
+        натисніть «Вставити координати у форму» та зафіксуйте точку.
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    st.markdown(
-        f"""
-        <div id='pythonCoordBox' class='coord-box'>
-        📍 {st.session_state.captured_lat:.5f} ,
-        {st.session_state.captured_lng:.5f}
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    with st.expander("➕ Параметри точки вимірювання", expanded=True):
+    with st.expander("➕ Нанесення точки вимірювання", expanded=True):
 
         m_type = st.radio(
             "Тип забруднення:",
@@ -305,50 +323,46 @@ with col_gui:
         _lat_key = f"lat_input_{_coord_v}"
         _lng_key = f"lng_input_{_coord_v}"
         if _lat_key not in st.session_state:
-            st.session_state[_lat_key] = float(st.session_state.captured_lat)
+            st.session_state[_lat_key] = float(st.session_state.manual_lat)
         if _lng_key not in st.session_state:
-            st.session_state[_lng_key] = float(st.session_state.captured_lng)
+            st.session_state[_lng_key] = float(st.session_state.manual_lon)
 
         m_lat = st.number_input(
             "Широта (Lat)",
             min_value=-90.0,
             max_value=90.0,
-            format="%.5f",
+            format="%.6f",
             key=_lat_key,
-            on_change=_manual_coords_changed,
         )
 
         m_lon = st.number_input(
             "Довгота (Lon)",
             min_value=-180.0,
             max_value=180.0,
-            format="%.5f",
+            format="%.6f",
             key=_lng_key,
-            on_change=_manual_coords_changed,
         )
 
         if m_type == "Радіоактивне":
             r_val = st.number_input("Потужність дози", value=0.15, step=0.01, key="rad_val")
             r_uni = st.selectbox("Одиниця виміру", ["мкЗв/год", "мЗв/год"], key="rad_unit")
-            lbl = f"{r_val} {r_uni}"
+            lbl = f"{r_val:.2f} {r_uni}"
             ico = SRC_DETECT_RADIATION
         else:
-            c_sub = st.text_input("Речовина", value="Іприт", key="chem_sub")
-            c_val = st.number_input("Концентрація", value=0.10, step=0.01, key="chem_val")
+            c_sub = st.text_input("Речовина", value="Хлор", key="chem_sub")
+            c_val = st.number_input("Концентрація", value=0.10, step=0.01, format="%.2f", key="chem_val")
             c_uni = st.selectbox("Одиниця виміру", ["мг/м³", "ppm"], key="chem_unit")
-            lbl = f"{c_sub} - {c_val} {c_uni}"
+            lbl = f"{c_sub} {c_val:.2f} {c_uni}"
             ico = SRC_DETECT_CHEMICAL
 
-        m_date = datetime.now().strftime("%d.%m.%Y")
-        st.caption(f"📅 Дата фіксації (авто): {m_date}")
+        m_date = st.date_input("Дата фіксації", value=datetime.now(), key="point_date").strftime("%d.%m.%Y")
 
-        if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
-            if st.session_state.coords_from_map:
-                new_lat = round(float(st.session_state.captured_lat), 5)
-                new_lng = round(float(st.session_state.captured_lng), 5)
-            else:
-                new_lat = round(float(st.session_state.get(_lat_key, m_lat)), 5)
-                new_lng = round(float(st.session_state.get(_lng_key, m_lon)), 5)
+        if st.button("Нанести точку на карту", type="primary", use_container_width=True, key="add_point_btn"):
+            new_lat = round(float(m_lat), 6)
+            new_lng = round(float(m_lon), 6)
+
+            st.session_state.manual_lat = new_lat
+            st.session_state.manual_lon = new_lng
 
             st.session_state.rkhb_points.append(
                 {
@@ -360,9 +374,6 @@ with col_gui:
                     "icon": ico,
                 }
             )
-            st.session_state.captured_lat = new_lat
-            st.session_state.captured_lng = new_lng
-            st.session_state.coords_from_map = False
             st.rerun()
 
     st.divider()
@@ -384,7 +395,7 @@ with col_gui:
             df_csv = pd.read_csv(file)
             st.dataframe(df_csv.head(3), use_container_width=True)
 
-            if st.button("📥 Додати точки на карту з таблиці", key="import_csv_btn"):
+            if st.button("📥 Додати точки на карту з таблиці", use_container_width=True, key="import_csv_btn"):
                 df_csv.columns = [col.strip().lower() for col in df_csv.columns]
 
                 lat_col = "lat" if "lat" in df_csv.columns else None
@@ -402,7 +413,7 @@ with col_gui:
                         sub_raw = str(row[sub_col]).strip() if (sub_col and pd.notna(row[sub_col])) else ""
                         type_str = str(row[typ_col]).strip().lower() if (typ_col and pd.notna(row[typ_col])) else ""
 
-                        label_text = f"{sub_raw.capitalize()} - {val_raw} {uni_raw}" if sub_raw else f"{val_raw} {uni_raw}".strip()
+                        label_text = f"{sub_raw.capitalize()} {val_raw} {uni_raw}".strip() if sub_raw else f"{val_raw} {uni_raw}".strip()
                         if not label_text:
                             label_text = "Точка розвідки"
 
@@ -418,8 +429,8 @@ with col_gui:
                         st.session_state.rkhb_points.append(
                             {
                                 "id": uuid.uuid4().hex,
-                                "lat": round(float(row[lat_col]), 5),
-                                "lng": round(float(row[lng_col]), 5),
+                                "lat": round(float(row[lat_col]), 6),
+                                "lng": round(float(row[lng_col]), 6),
                                 "label": label_text,
                                 "date": date_text,
                                 "icon": icon_url,
@@ -440,15 +451,16 @@ with col_gui:
         if pts_only:
             df_view = pd.DataFrame(pts_only).copy()
             df_view.insert(0, "№", range(1, len(df_view) + 1))
-            df_view["lat"] = df_view["lat"].map(lambda x: f"{float(x):.5f}")
-            df_view["lng"] = df_view["lng"].map(lambda x: f"{float(x):.5f}")
+            df_view["lat"] = df_view["lat"].map(lambda x: f"{float(x):.6f}")
+            df_view["lng"] = df_view["lng"].map(lambda x: f"{float(x):.6f}")
             df_export = df_view[["№", "date", "label", "lat", "lng"]].copy()
-            st.dataframe(df_export, use_container_width=True, height=140)
+            st.dataframe(df_export, use_container_width=True, height=160)
             st.download_button(
                 "⬇️ Завантажити актуальну таблицю CSV",
                 data=df_export.to_csv(index=False).encode("utf-8-sig"),
                 file_name="rkhb_measurement_points.csv",
                 mime="text/csv",
+                use_container_width=True,
                 key="download_current_points_csv",
             )
 
@@ -459,6 +471,7 @@ with col_gui:
 
 points_json = json.dumps(st.session_state.rkhb_points, ensure_ascii=False)
 map_objects_json = json.dumps(st.session_state.map_objects, ensure_ascii=False)
+clicked_coords_json = json.dumps(st.session_state.clicked_coords)
 map_view_json = json.dumps(
     {
         "center": st.session_state.map_center,
@@ -486,7 +499,7 @@ html, body {
     font-family: Arial, sans-serif; background: #fff; overflow: hidden;
 }
 #mapContainer {
-    width: 100%; height: 550px; position: relative;
+    width: 100%; height: 530px; position: relative;
     border: 1px solid #ccc; border-radius: 8px; overflow: hidden;
 }
 #map { width: 100%; height: 100%; }
@@ -527,7 +540,7 @@ html, body {
 .cbrn-military-lbl {
     font-family: Arial, sans-serif; font-size: 12px; font-weight: bold;
     color: #000 !important; text-align: center; display: inline-block;
-    white-space: nowrap; line-height: 1.3; background: rgba(255,255,255,0.88) !important;
+    white-space: nowrap; line-height: 1.3; background: rgba(255,255,255,0.9) !important;
     padding: 1px 4px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.25);
 }
 
@@ -598,6 +611,7 @@ html, body {
 <script>
 var DATA_FROM_PYTHON = __POINTS_JSON__;
 var SAVED_MAP_OBJECTS = __MAP_OBJECTS_JSON__;
+var CLICKED_COORDS = __CLICKED_COORDS_JSON__;
 var SAVED_MAP_VIEW = __MAP_VIEW_JSON__;
 
 var ico_biological_hazard_site = "__SRC_BIOLOGICAL_HAZARD_SITE__";
@@ -650,7 +664,22 @@ map.pm.setLang('uk');
 
 var baseMaps = { "🗺️ Карта OSM": osmLayer, "🛰️ Супутник Google": satLayer };
 var measurementPointsLayer = L.layerGroup().addTo(map);
+var clickPreviewLayer = L.layerGroup().addTo(map);
 L.control.layers(baseMaps, { "📍 Точки вимірювання": measurementPointsLayer }, { collapsed: false }).addTo(map);
+
+function renderClickPreviewMarker(coords) {
+    clickPreviewLayer.clearLayers();
+    if (!coords || typeof coords.lat !== 'number' || typeof coords.lng !== 'number') return;
+    var redIcon = L.divIcon({
+        className: 'leaflet-div-icon',
+        html: '<div style="width:18px;height:18px;border-radius:50%;background:#e53935;border:3px solid #fff;box-shadow:0 0 6px rgba(0,0,0,0.65);"></div>',
+        iconSize: [18, 18],
+        iconAnchor: [9, 9]
+    });
+    L.marker([coords.lat, coords.lng], { icon: redIcon, interactive: false, zIndexOffset: 2000 }).addTo(clickPreviewLayer);
+}
+
+renderClickPreviewMarker(CLICKED_COORDS);
 
 function bindClick(id, handler) {
     var el = document.getElementById(id);
@@ -735,9 +764,7 @@ function syncParentQueryParams(params) {
         Object.keys(params).forEach(function(k) { url.searchParams.set(k, params[k]); });
         window.parent.history.replaceState({}, '', url);
         window.parent.postMessage({ type: "streamlit:set_query_params", params: params }, "*");
-    } catch (err) {
-        console.warn('Не вдалося оновити параметри URL:', err);
-    }
+    } catch (err) {}
 }
 
 function saveMapState() {
@@ -746,8 +773,8 @@ function saveMapState() {
 
 function submitClickedCoordinates(lat, lng) {
     var url = new URL(window.parent.location.href);
-    url.searchParams.set('click_lat', Number(lat).toFixed(5));
-    url.searchParams.set('click_lng', Number(lng).toFixed(5));
+    url.searchParams.set('click_lat', Number(lat).toFixed(6));
+    url.searchParams.set('click_lng', Number(lng).toFixed(6));
     url.searchParams.set('click_nonce', String(Date.now()) + '_' + Math.random().toString(36).slice(2));
     window.parent.location.assign(url.toString());
 }
@@ -773,10 +800,18 @@ var inputPoints = DATA_FROM_PYTHON;
 if (Array.isArray(inputPoints)) {
     inputPoints.forEach(function(pt, index) {
         if (pt.lat !== undefined && pt.lng !== undefined) {
-            var lat5 = Number(Number(pt.lat).toFixed(5));
-            var lng5 = Number(Number(pt.lng).toFixed(5));
+            var lat6 = Number(Number(pt.lat).toFixed(6));
+            var lng6 = Number(Number(pt.lng).toFixed(6));
 
-            var marker = L.marker([lat5, lng5], {
+            L.circleMarker([lat6, lng6], {
+                radius: 5,
+                color: '#d97706',
+                fillColor: '#ff9800',
+                fillOpacity: 1,
+                interactive: false
+            }).addTo(measurementPointsLayer);
+
+            var marker = L.marker([lat6, lng6], {
                 icon: L.icon({ iconUrl: pt.icon, iconSize: [30, 30], iconAnchor: [15, 15] }),
                 title: "Точка вимірювання №" + (index + 1),
                 riseOnHover: true
@@ -786,34 +821,36 @@ if (Array.isArray(inputPoints)) {
 
             var labelHtml = "<div class='cbrn-military-lbl'><span>№" + (index + 1) + " " + pt.label + "</span></div>";
             marker.bindTooltip(labelHtml, {
-                permanent: map.getZoom() >= 13,
+                permanent: map.getZoom() >= 15,
                 direction: 'bottom',
-                offset: [0, 18],
+                offset: [index % 2 === 0 ? 70 : -70, 16],
+                interactive: false,
                 className: 'leaflet-div-icon'
             });
 
             marker.bindPopup(
                 "<b>№" + (index + 1) + "</b> " + pt.label +
-                "<br>Координати: " + lat5.toFixed(5) + ", " + lng5.toFixed(5) +
+                "<br>Координати: " + lat6.toFixed(6) + ", " + lng6.toFixed(6) +
                 "<br>Дата: " + (pt.date || "—")
             );
 
             attachRemovalClick(marker, marker.__rkhbPointId);
             marker.addTo(measurementPointsLayer);
-            pointMarkers.push({ marker: marker, html: labelHtml });
+            pointMarkers.push({ marker: marker, html: labelHtml, index: index });
         }
     });
 }
 
 function updatePointTooltipsByZoom() {
-    var showPermanent = map.getZoom() >= 13;
+    var showPermanent = map.getZoom() >= 15;
     pointMarkers.forEach(function(item) {
         var m = item.marker;
         if (m.getTooltip()) m.unbindTooltip();
         m.bindTooltip(item.html, {
             permanent: showPermanent,
             direction: 'bottom',
-            offset: [0, 18],
+            offset: [item.index % 2 === 0 ? 70 : -70, 16],
+            interactive: false,
             className: 'leaflet-div-icon'
         });
     });
@@ -832,8 +869,9 @@ bindClick('clearAllMapBtn', function() {
     if (!confirm("Ви дійсно бажаєте очистити всі знаки та маршрути з карти?")) return;
     try { sessionStorage.removeItem('cbrn_map_view'); } catch (e) {}
     measurementPointsLayer.clearLayers();
+    clickPreviewLayer.clearLayers();
     map.eachLayer(function(layer) {
-        if (layer !== osmLayer && layer !== satLayer && layer !== measurementPointsLayer) {
+        if (layer !== osmLayer && layer !== satLayer && layer !== measurementPointsLayer && layer !== clickPreviewLayer) {
             map.removeLayer(layer);
         }
     });
@@ -912,13 +950,16 @@ bindClick('printBtn', function() { window.print(); });
 
 map.on('click', function(e) {
     var lat = e.latlng.lat, lng = e.latlng.lng;
-    if (window.parent && window.parent.document) {
-        var targetBox = window.parent.document.getElementById('pythonCoordBox');
-        if (targetBox) targetBox.innerHTML = "📍 " + lat.toFixed(5) + " , " + lng.toFixed(5);
-    }
+    if (map.pm.globalRemovalModeEnabled()) return;
 
+    // У вільному режимі клік ставить лише червоний маркер-приціл і передає координати
+    // у пульт управління (як у карті хімічної обстановки).
     if (!activeIcon && !textMode && !ellipseMode && !isReconMode && !markerMode) {
-        if (map.pm.globalRemovalModeEnabled()) return;
+        renderClickPreviewMarker({ lat: lat, lng: lng });
+        if (window.parent && window.parent.document) {
+            var targetBox = window.parent.document.getElementById('pythonCoordBox');
+            if (targetBox) targetBox.innerHTML = "📍 " + lat.toFixed(6) + " , " + lng.toFixed(6);
+        }
         submitClickedCoordinates(lat, lng);
         return;
     }
@@ -927,7 +968,7 @@ map.on('click', function(e) {
         var standardMarker = L.marker(e.latlng).addTo(map);
         standardMarker.__cbrnType = 'sign';
         standardMarker.__cbrnIcon = '';
-        standardMarker.bindTooltip("📍 " + lat.toFixed(5) + " , " + lng.toFixed(5), { direction: 'top', offset: [0, -10] });
+        standardMarker.bindTooltip("📍 " + lat.toFixed(6) + " , " + lng.toFixed(6), { direction: 'top', offset: [0, -10], interactive: false });
         attachRemovalClick(standardMarker, null);
         saveMapState();
         markerMode = false;
@@ -1020,7 +1061,7 @@ map.on('moveend zoomend', function() {
     if (isRestoringView) return;
     var c = map.getCenter();
     var z = map.getZoom();
-    var viewPayload = { center: [Number(c.lat.toFixed(5)), Number(c.lng.toFixed(5))], zoom: z };
+    var viewPayload = { center: [Number(c.lat.toFixed(6)), Number(c.lng.toFixed(6))], zoom: z };
     try { sessionStorage.setItem('cbrn_map_view', JSON.stringify(viewPayload)); } catch (e) {}
     clearTimeout(viewSyncTimer);
     viewSyncTimer = setTimeout(function() {
@@ -1039,6 +1080,7 @@ map.on('moveend zoomend', function() {
 replacements = {
     "__POINTS_JSON__": points_json,
     "__MAP_OBJECTS_JSON__": map_objects_json,
+    "__CLICKED_COORDS_JSON__": clicked_coords_json,
     "__MAP_VIEW_JSON__": map_view_json,
     "__SRC_BIOLOGICAL_HAZARD_SITE__": SRC_BIOLOGICAL_HAZARD_SITE,
     "__SRC_CBRN_CONTAMINATION_AREA__": SRC_CBRN_CONTAMINATION_AREA,
