@@ -6,6 +6,15 @@ import pandas as pd
 import streamlit as st
 import streamlit.components.v1 as components
 
+try:
+    import folium
+    from streamlit_folium import st_folium
+    HAS_ST_FOLIUM = True
+except Exception:
+    folium = None
+    st_folium = None
+    HAS_ST_FOLIUM = False
+
 
 st.set_page_config(page_title="Платформа ХБРЯ", layout="wide")
 
@@ -273,7 +282,7 @@ with col_gui:
 
     st.markdown(
         f"""
-        <div id='pythonCoordBox' class='coord-box'>
+        <div id='pythonCoordBox' class='coord-box' data-lat='{c_lat:.6f}' data-lng='{c_lng:.6f}'>
         📍 {c_lat:.6f} , {c_lng:.6f}
         </div>
         """,
@@ -284,31 +293,38 @@ with col_gui:
     if btn_c1.button(
         "Вставити у форму",
         use_container_width=True,
-        disabled=not has_click,
         key="insert_click_coords",
     ):
-        st.session_state.manual_lat = round(c_lat, 6)
-        st.session_state.manual_lon = round(c_lng, 6)
+        target_lat = round(c_lat, 6)
+        target_lng = round(c_lng, 6)
+        st.session_state.manual_lat = target_lat
+        st.session_state.manual_lon = target_lng
         st.session_state.coord_widget_version += 1
         _v = st.session_state.coord_widget_version
-        st.session_state[f"lat_input_{_v}"] = round(c_lat, 6)
-        st.session_state[f"lng_input_{_v}"] = round(c_lng, 6)
+        st.session_state[f"lat_input_{_v}"] = target_lat
+        st.session_state[f"lng_input_{_v}"] = target_lng
         st.rerun()
 
     if btn_c2.button(
         "Виключити маркер",
         use_container_width=True,
-        disabled=not has_click,
         key="clear_click_marker",
     ):
         st.session_state.clicked_coords = None
+        st.session_state.last_click_nonce = ""
         st.rerun()
 
+    status_txt = (
+        "🟢 Маркер синхронізовано з Python"
+        if has_click
+        else "🟡 Очікування кліку по карті (або введіть координати вручну)"
+    )
     st.markdown(
-        """
+        f"""
         <div class='info-text'>
-        ℹ️ Клікніть по карті, щоб встановити червоний маркер-приціл,
-        натисніть «Вставити координати у форму» та зафіксуйте точку.
+        {status_txt}<br>
+        ℹ️ Клікніть по карті (у вільному режимі), щоб встановити червоний маркер-приціл,
+        натисніть «Вставити у форму» та зафіксуйте точку.
         </div>
         """,
         unsafe_allow_html=True,
@@ -775,11 +791,34 @@ function saveMapState() {
 }
 
 function submitClickedCoordinates(lat, lng) {
-    var url = new URL(window.parent.location.href);
-    url.searchParams.set('click_lat', Number(lat).toFixed(6));
-    url.searchParams.set('click_lng', Number(lng).toFixed(6));
-    url.searchParams.set('click_nonce', String(Date.now()) + '_' + Math.random().toString(36).slice(2));
-    window.parent.location.assign(url.toString());
+    var lat6 = Number(lat).toFixed(6);
+    var lng6 = Number(lng).toFixed(6);
+    var nonce = String(Date.now()) + '_' + Math.random().toString(36).slice(2);
+    try {
+        if (window.parent && window.parent.document) {
+            var targetBox = window.parent.document.getElementById('pythonCoordBox');
+            if (targetBox) {
+                targetBox.innerHTML = "📍 " + lat6 + " , " + lng6;
+                targetBox.setAttribute('data-lat', lat6);
+                targetBox.setAttribute('data-lng', lng6);
+            }
+        }
+    } catch (err) {}
+
+    try {
+        var url = new URL(window.parent.location.href);
+        url.searchParams.set('click_lat', lat6);
+        url.searchParams.set('click_lng', lng6);
+        url.searchParams.set('click_nonce', nonce);
+        window.parent.location.assign(url.toString());
+    } catch (err) {
+        try {
+            window.parent.postMessage({
+                type: "streamlit:set_query_params",
+                params: { click_lat: lat6, click_lng: lng6, click_nonce: nonce }
+            }, "*");
+        } catch (err2) {}
+    }
 }
 
 function attachRemovalClick(layer, pointId) {
@@ -959,10 +998,6 @@ map.on('click', function(e) {
     // у пульт управління (як у карті хімічної обстановки).
     if (!activeIcon && !textMode && !ellipseMode && !isReconMode && !markerMode) {
         renderClickPreviewMarker({ lat: lat, lng: lng });
-        if (window.parent && window.parent.document) {
-            var targetBox = window.parent.document.getElementById('pythonCoordBox');
-            if (targetBox) targetBox.innerHTML = "📍 " + lat.toFixed(6) + " , " + lng.toFixed(6);
-        }
         submitClickedCoordinates(lat, lng);
         return;
     }
