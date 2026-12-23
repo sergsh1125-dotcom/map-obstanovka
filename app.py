@@ -297,34 +297,33 @@ with col_gui:
         m_date = datetime.now().strftime("%d.%m.%Y")
         st.caption(f"📅 Дата фіксації (авто): {m_date}")
 
-        if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
-            new_lat = round(float(m_lat), 5)
-            new_lng = round(float(m_lon), 5)
+       if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
+            new_lat = round(float(m_lat), 6)
+            new_lng = round(float(m_lon), 6)
 
-            duplicate = any(
-                round(float(p.get("lat", 0)), 5) == new_lat
-                and round(float(p.get("lng", 0)), 5) == new_lng
+            exact_same_point = any(
+                round(float(p.get("lat", 0)), 6) == new_lat
+                and round(float(p.get("lng", 0)), 6) == new_lng
                 and p.get("label") == lbl
                 and p.get("date") == m_date
                 for p in st.session_state.rkhb_points
             )
 
-            if duplicate:
-                st.warning("Така точка з цими координатами й датою вже додана.")
-            else:
-                st.session_state.rkhb_points.append(
-                    {
-                        "lat": new_lat,
-                        "lng": new_lng,
-                        "label": lbl,
-                        "date": m_date,
-                        "icon": ico,
-                    }
-                )
-                st.session_state.captured_lat = new_lat
-                st.session_state.captured_lng = new_lng
-                st.rerun()
+            if exact_same_point:
+                st.info("Запис із такими ж координатами, показниками й датою вже є в списку — додаю як окремий замір.")
 
+            st.session_state.rkhb_points.append(
+                {
+                    "lat": new_lat,
+                    "lng": new_lng,
+                    "label": lbl,
+                    "date": m_date,
+                    "icon": ico,
+                }
+            )
+            st.session_state.captured_lat = new_lat
+            st.session_state.captured_lng = new_lng
+            st.rerun()
     st.divider()
 
     # ========================================================
