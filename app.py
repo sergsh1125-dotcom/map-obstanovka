@@ -1,4 +1,5 @@
 import json
+import uuid
 from datetime import datetime
 
 import pandas as pd
@@ -125,6 +126,12 @@ SRC_RADIOACTIVE_SITE = get_gh_svg_url("radioactive_site.svg")
 if "rkhb_points" not in st.session_state:
     st.session_state.rkhb_points = []
 
+# Стабільні ID потрібні, щоб видалення маркера на карті видаляло саме
+# відповідний запис, незалежно від зміни порядку точок у списку.
+for _point in st.session_state.rkhb_points:
+    if isinstance(_point, dict) and not _point.get("id"):
+        _point["id"] = uuid.uuid4().hex
+
 if "map_objects" not in st.session_state:
     st.session_state.map_objects = []
 
@@ -197,12 +204,21 @@ if "clear_all" in st.query_params:
 # ВИДАЛЕННЯ ТОЧКИ РОЗВІДКИ
 # ============================================================
 
-if "delete_point_idx" in st.query_params:
+if "delete_point_id" in st.query_params or "delete_point_idx" in st.query_params:
     try:
-        idx_to_del = int(st.query_params["delete_point_idx"])
-        if 0 <= idx_to_del < len(st.session_state.rkhb_points):
-            st.session_state.rkhb_points.pop(idx_to_del)
-        del st.query_params["delete_point_idx"]
+        point_id_to_del = st.query_params.get("delete_point_id", "")
+        if point_id_to_del:
+            st.session_state.rkhb_points = [
+                p for p in st.session_state.rkhb_points
+                if str(p.get("id", "")) != str(point_id_to_del)
+            ]
+            del st.query_params["delete_point_id"]
+        elif "delete_point_idx" in st.query_params:
+            # Сумісність зі старими посиланнями видалення за індексом.
+            idx_to_del = int(st.query_params["delete_point_idx"])
+            if 0 <= idx_to_del < len(st.session_state.rkhb_points):
+                st.session_state.rkhb_points.pop(idx_to_del)
+            del st.query_params["delete_point_idx"]
         st.rerun()
     except (ValueError, TypeError):
         pass
@@ -310,6 +326,7 @@ with col_gui:
 
             st.session_state.rkhb_points.append(
                 {
+                    "id": uuid.uuid4().hex,
                     "lat": new_lat,
                     "lng": new_lng,
                     "label": lbl,
@@ -373,6 +390,7 @@ with col_gui:
 
                         st.session_state.rkhb_points.append(
                             {
+                                "id": uuid.uuid4().hex,
                                 "lat": round(float(row[lat_col]), 5),
                                 "lng": round(float(row[lng_col]), 5),
                                 "label": label_text,
@@ -397,10 +415,18 @@ with col_gui:
             df_view.insert(0, "№", range(1, len(df_view) + 1))
             df_view["lat"] = df_view["lat"].map(lambda x: f"{float(x):.5f}")
             df_view["lng"] = df_view["lng"].map(lambda x: f"{float(x):.5f}")
+            df_export = df_view[["№", "date", "label", "lat", "lng"]].copy()
             st.dataframe(
-                df_view[["№", "date", "label", "lat", "lng"]],
+                df_export,
                 use_container_width=True,
                 height=140,
+            )
+            st.download_button(
+                "⬇️ Завантажити актуальну таблицю CSV",
+                data=df_export.to_csv(index=False).encode("utf-8-sig"),
+                file_name="rkhb_measurement_points.csv",
+                mime="text/csv",
+                key="download_current_points_csv",
             )
 
 
@@ -428,11 +454,8 @@ html_map_template = """<!DOCTYPE html>
 <meta charset="UTF-8">
 <title>Map Module CBRN</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
-<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
 <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.14.0/dist/leaflet-geoman.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 <script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@2.14.0/dist/leaflet-geoman.min.js"></script>
 <style>
 html, body {
@@ -614,16 +637,8 @@ map.pm.setGlobalOptions({
 map.pm.setLang('uk');
 
 var baseMaps = { "🗺️ Карта OSM": osmLayer, "🛰️ Супутник Google": satLayer };
-// Групування лише для точок вимірювання: на малих масштабах вони не накладаються,
- // а при наближенні карти розкриваються в окремі маркери.
-var measurementPointsLayer = L.markerClusterGroup({
-    maxClusterRadius: 40,
-    spiderfyOnMaxZoom: true,
-    zoomToBoundsOnClick: true,
-    showCoverageOnHover: false,
-    disableClusteringAtZoom: 16,
-    spiderfyDistanceMultiplier: 1.5
-}).addTo(map);
+// Кожна точка вимірювання відображається окремим маркером без кластеризації.
+var measurementPointsLayer = L.layerGroup().addTo(map);
 var layerControl = L.control.layers(baseMaps, { "📍 Точки вимірювання": measurementPointsLayer }, { collapsed: false }).addTo(map);
 
 function bindClick(id, handler) {
@@ -720,14 +735,37 @@ function saveMapState() {
     syncParentQueryParams({ map_state: encoded });
 }
 
-function attachRemovalClick(layer, pointIndex) {
+// Для вибору координат потрібен повний rerun Streamlit: лише replaceState
+// змінює URL/зелений індикатор, але не оновлює st.number_input.
+function submitClickedCoordinates(lat, lng) {
+    try {
+        var url = new URL(window.parent.location.href);
+        url.searchParams.set('click_lat', Number(lat).toFixed(5));
+        url.searchParams.set('click_lng', Number(lng).toFixed(5));
+        url.searchParams.set('click_nonce', Date.now().toString());
+        window.parent.location.href = url.toString();
+    } catch (err) {
+        console.warn('Не вдалося передати координати до панелі:', err);
+        syncParentQueryParams({
+            click_lat: Number(lat).toFixed(5),
+            click_lng: Number(lng).toFixed(5),
+            click_nonce: Date.now().toString()
+        });
+    }
+}
+
+function attachRemovalClick(layer, pointId) {
     layer.on('click', function(e) {
         if (!map.pm.globalRemovalModeEnabled()) return;
         L.DomEvent.stopPropagation(e);
-        map.removeLayer(layer);
+        if (measurementPointsLayer.hasLayer(layer)) {
+            measurementPointsLayer.removeLayer(layer);
+        } else {
+            map.removeLayer(layer);
+        }
         saveMapState();
-        if (pointIndex !== undefined && pointIndex !== null) {
-            syncParentQueryParams({ delete_point_idx: pointIndex.toString() });
+        if (pointId !== undefined && pointId !== null && pointId !== '') {
+            syncParentQueryParams({ delete_point_id: String(pointId) });
         }
     });
 }
@@ -745,10 +783,11 @@ if (Array.isArray(inputPoints)) {
                 riseOnHover: true
             });
             marker.__rkhbPoint = true;
+            marker.__rkhbPointId = pt.id || ("legacy-" + index);
 
             var labelHtml = "<div class='cbrn-military-lbl'><span>№" + (index + 1) + " " + pt.label + "</span></div>";
             marker.bindTooltip(labelHtml, {
-                permanent: true,
+                permanent: false,
                 direction: 'bottom',
                 offset: [0, 18],
                 className: 'leaflet-div-icon'
@@ -760,7 +799,7 @@ if (Array.isArray(inputPoints)) {
                 "<br>Дата: " + (pt.date || "—")
             );
 
-            attachRemovalClick(marker, index);
+            attachRemovalClick(marker, marker.__rkhbPointId);
             marker.addTo(measurementPointsLayer);
         }
     });
@@ -947,11 +986,7 @@ map.on('click', function(e) {
 
     if (!activeIcon && !textMode && !ellipseMode && !isReconMode && !markerMode) {
         if (map.pm.globalRemovalModeEnabled()) return;
-        syncParentQueryParams({
-            click_lat: lat.toFixed(5),
-            click_lng: lng.toFixed(5),
-            click_nonce: Date.now().toString() + "_" + Math.random().toString(36).slice(2, 7)
-        });
+        submitClickedCoordinates(lat, lng);
         return;
     }
 
