@@ -150,6 +150,18 @@ if "lng_input" not in st.session_state:
 if "last_click_nonce" not in st.session_state:
     st.session_state.last_click_nonce = ""
 
+# Версія ключів полів координат: новий клік створює нові віджети,
+# щоб Streamlit не відновлював попередні значення number_input.
+if "coord_widget_version" not in st.session_state:
+    st.session_state.coord_widget_version = 0
+
+# Значення, якими були ініціалізовані поточні поля координат.
+# Дозволяє відрізнити новий клік по карті від ручного редагування координат.
+if "coord_seed_lat" not in st.session_state:
+    st.session_state.coord_seed_lat = float(st.session_state.captured_lat)
+if "coord_seed_lng" not in st.session_state:
+    st.session_state.coord_seed_lng = float(st.session_state.captured_lng)
+
 if "map_center" not in st.session_state:
     st.session_state.map_center = [48.3, 31.1]
 
@@ -193,6 +205,11 @@ if "clear_all" in st.query_params:
     st.session_state.captured_lng = 30.52000
     st.session_state.lat_input = 50.45000
     st.session_state.lng_input = 30.52000
+    st.session_state.coord_widget_version += 1
+    st.session_state[f"lat_input_{st.session_state.coord_widget_version}"] = 50.45000
+    st.session_state[f"lng_input_{st.session_state.coord_widget_version}"] = 30.52000
+    st.session_state.coord_seed_lat = 50.45000
+    st.session_state.coord_seed_lng = 30.52000
     st.session_state.last_click_nonce = ""
     st.session_state.map_center = [48.3, 31.1]
     st.session_state.map_zoom = 6
@@ -250,6 +267,12 @@ if "click_lat" in st.query_params and "click_lng" in st.query_params:
             st.session_state.captured_lng = new_lng
             st.session_state.lat_input = new_lat
             st.session_state.lng_input = new_lng
+            st.session_state.coord_widget_version += 1
+            _coord_v = st.session_state.coord_widget_version
+            st.session_state[f"lat_input_{_coord_v}"] = new_lat
+            st.session_state[f"lng_input_{_coord_v}"] = new_lng
+            st.session_state.coord_seed_lat = new_lat
+            st.session_state.coord_seed_lng = new_lng
             if click_nonce:
                 st.session_state.last_click_nonce = click_nonce
             st.rerun()
@@ -293,16 +316,26 @@ with col_gui:
             key="point_type_radio",
         )
 
+        _coord_v = st.session_state.coord_widget_version
+        _lat_key = f"lat_input_{_coord_v}"
+        _lng_key = f"lng_input_{_coord_v}"
+        if _lat_key not in st.session_state:
+            st.session_state[_lat_key] = float(st.session_state.captured_lat)
+        if _lng_key not in st.session_state:
+            st.session_state[_lng_key] = float(st.session_state.captured_lng)
+        st.session_state.coord_seed_lat = float(st.session_state.captured_lat)
+        st.session_state.coord_seed_lng = float(st.session_state.captured_lng)
+
         m_lat = st.number_input(
             "Широта (Lat)",
             format="%.5f",
-            key="lat_input",
+            key=_lat_key,
         )
 
         m_lon = st.number_input(
             "Довгота (Lon)",
             format="%.5f",
-            key="lng_input",
+            key=_lng_key,
         )
 
         if m_type == "Радіоактивне":
@@ -321,8 +354,15 @@ with col_gui:
         st.caption(f"📅 Дата фіксації (авто): {m_date}")
 
         if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
-            new_lat = round(float(m_lat), 5)
-            new_lng = round(float(m_lon), 5)
+            # Якщо користувач вручну змінив поля — беремо ручні значення.
+            # Якщо поля не редагувалися після кліку — беремо координати кліку
+            # безпосередньо зі стану карти, а не зі значень віджета.
+            _lat_widget_value = float(st.session_state.get(_lat_key, m_lat))
+            _lng_widget_value = float(st.session_state.get(_lng_key, m_lon))
+            _manual_lat = abs(_lat_widget_value - float(st.session_state.coord_seed_lat)) > 0.000001
+            _manual_lng = abs(_lng_widget_value - float(st.session_state.coord_seed_lng)) > 0.000001
+            new_lat = round(_lat_widget_value if _manual_lat else float(st.session_state.captured_lat), 5)
+            new_lng = round(_lng_widget_value if _manual_lng else float(st.session_state.captured_lng), 5)
 
             st.session_state.rkhb_points.append(
                 {
@@ -336,6 +376,8 @@ with col_gui:
             )
             st.session_state.captured_lat = new_lat
             st.session_state.captured_lng = new_lng
+            st.session_state.coord_seed_lat = new_lat
+            st.session_state.coord_seed_lng = new_lng
             st.rerun()
 
     st.divider()
@@ -738,20 +780,14 @@ function saveMapState() {
 // Для вибору координат потрібен повний rerun Streamlit: лише replaceState
 // змінює URL/зелений індикатор, але не оновлює st.number_input.
 function submitClickedCoordinates(lat, lng) {
-    try {
-        var url = new URL(window.parent.location.href);
-        url.searchParams.set('click_lat', Number(lat).toFixed(5));
-        url.searchParams.set('click_lng', Number(lng).toFixed(5));
-        url.searchParams.set('click_nonce', Date.now().toString());
-        window.parent.location.href = url.toString();
-    } catch (err) {
-        console.warn('Не вдалося передати координати до панелі:', err);
-        syncParentQueryParams({
-            click_lat: Number(lat).toFixed(5),
-            click_lng: Number(lng).toFixed(5),
-            click_nonce: Date.now().toString()
-        });
-    }
+    // Повна навігація батьківської сторінки гарантує rerun Streamlit.
+    // Не використовуємо replaceState як fallback: він може змінити URL,
+    // але залишити старі значення number_input у правій панелі.
+    var url = new URL(window.parent.location.href);
+    url.searchParams.set('click_lat', Number(lat).toFixed(5));
+    url.searchParams.set('click_lng', Number(lng).toFixed(5));
+    url.searchParams.set('click_nonce', String(Date.now()) + '_' + Math.random().toString(36).slice(2));
+    window.parent.location.assign(url.toString());
 }
 
 function attachRemovalClick(layer, pointId) {
