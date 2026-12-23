@@ -129,10 +129,10 @@ if "map_objects" not in st.session_state:
     st.session_state.map_objects = []
 
 if "captured_lat" not in st.session_state:
-    st.session_state.captured_lat = 50.4500
+    st.session_state.captured_lat = 50.45000
 
 if "captured_lng" not in st.session_state:
-    st.session_state.captured_lng = 30.5200
+    st.session_state.captured_lng = 30.52000
 
 if "lat_input" not in st.session_state:
     st.session_state.lat_input = st.session_state.captured_lat
@@ -182,10 +182,10 @@ if all(k in st.query_params for k in ("view_lat", "view_lng", "view_zoom")):
 if "clear_all" in st.query_params:
     st.session_state.rkhb_points = []
     st.session_state.map_objects = []
-    st.session_state.captured_lat = 50.4500
-    st.session_state.captured_lng = 30.5200
-    st.session_state.lat_input = 50.4500
-    st.session_state.lng_input = 30.5200
+    st.session_state.captured_lat = 50.45000
+    st.session_state.captured_lng = 30.52000
+    st.session_state.lat_input = 50.45000
+    st.session_state.lng_input = 30.52000
     st.session_state.sync_coords = False
     st.session_state.map_center = [48.3, 31.1]
     st.session_state.map_zoom = 6
@@ -209,7 +209,7 @@ if "delete_point_idx" in st.query_params:
 
 
 # ============================================================
-# КООРДИНАТЫ КЛИКА ПО КАРТЕ
+# КООРДИНАТЫ КЛИКА ПО КАРТЕ (ДО 5 ЗНАКІВ)
 # ============================================================
 
 if "click_lat" in st.query_params and "click_lng" in st.query_params:
@@ -298,19 +298,8 @@ with col_gui:
         st.caption(f"📅 Дата фіксації (авто): {m_date}")
 
         if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
-            new_lat = round(float(m_lat), 6)
-            new_lng = round(float(m_lon), 6)
-
-            exact_same_point = any(
-                round(float(p.get("lat", 0)), 6) == new_lat
-                and round(float(p.get("lng", 0)), 6) == new_lng
-                and p.get("label") == lbl
-                and p.get("date") == m_date
-                for p in st.session_state.rkhb_points
-            )
-
-            if exact_same_point:
-                st.info("Запис із такими ж координатами, показниками й датою вже є в списку — додаю як окремий замір.")
+            new_lat = round(float(m_lat), 5)
+            new_lng = round(float(m_lon), 5)
 
             st.session_state.rkhb_points.append(
                 {
@@ -324,6 +313,7 @@ with col_gui:
             st.session_state.captured_lat = new_lat
             st.session_state.captured_lng = new_lng
             st.rerun()
+
     st.divider()
 
     # ========================================================
@@ -390,7 +380,7 @@ with col_gui:
             st.error(f"Помилка: {str(e)}")
 
     # ========================================================
-    # ТАБЛИЦА ТОЧЕК
+    # ТАБЛИЦА ТОЧЕК (З НОМЕРОМ ТА ДАТОЮ)
     # ========================================================
 
     if st.session_state.rkhb_points:
@@ -398,6 +388,8 @@ with col_gui:
         if pts_only:
             df_view = pd.DataFrame(pts_only).copy()
             df_view.insert(0, "№", range(1, len(df_view) + 1))
+            df_view["lat"] = df_view["lat"].map(lambda x: f"{float(x):.5f}")
+            df_view["lng"] = df_view["lng"].map(lambda x: f"{float(x):.5f}")
             st.dataframe(
                 df_view[["№", "date", "label", "lat", "lng"]],
                 use_container_width=True,
@@ -479,11 +471,9 @@ html, body {
 .cbrn-military-lbl {
     font-family: Arial, sans-serif; font-size: 12px; font-weight: bold;
     color: #000 !important; text-align: center; display: inline-block;
-    white-space: nowrap; line-height: 1.3; background: rgba(255,255,255,0.8) !important;
-    padding: 1px 4px; border-radius: 3px;
+    white-space: nowrap; line-height: 1.3; background: rgba(255,255,255,0.85) !important;
+    padding: 1px 4px; border-radius: 3px; border: 1px solid rgba(0,0,0,0.2);
 }
-.cbrn-line-divider { border-bottom: 2px solid #000 !important; width: 100%; display: block; margin: 2px 0; }
-.cbrn-date-sub { font-size: 11px; font-weight: bold; color: #000 !important; display: block; }
 
 @media print {
     #bottomControlsPanel {
@@ -614,8 +604,8 @@ map.pm.setGlobalOptions({
 map.pm.setLang('uk');
 
 var baseMaps = { "🗺️ Карта OSM": osmLayer, "🛰️ Супутник Google": satLayer };
-var dateLayers = {};
-var layerControl = L.control.layers(baseMaps, null, { collapsed: false }).addTo(map);
+var measurementPointsLayer = L.layerGroup().addTo(map);
+var layerControl = L.control.layers(baseMaps, { "📍 Точки вимірювання": measurementPointsLayer }, { collapsed: false }).addTo(map);
 
 function bindClick(id, handler) {
     var el = document.getElementById(id);
@@ -689,457 +679,4 @@ function captureMapObjects() {
             });
         } else if (type === 'text' && layer.getLatLng) {
             var t = layer.getLatLng();
-            objects.push({ type: 'text', lat: t.lat, lng: t.lng, text: layer.__cbrnText || '' });
-        }
-    });
-    return objects;
-}
-
-function syncParentQueryParams(params) {
-    try {
-        var url = new URL(window.parent.location.href);
-        Object.keys(params).forEach(function(k) { url.searchParams.set(k, params[k]); });
-        window.parent.history.replaceState({}, '', url);
-        window.parent.postMessage({ type: "streamlit:set_query_params", params: params }, "*");
-    } catch (err) {
-        console.warn('Не вдалося оновити параметри URL:', err);
-    }
-}
-
-function saveMapState() {
-    var encoded = JSON.stringify(captureMapObjects());
-    syncParentQueryParams({ map_state: encoded });
-}
-
-function attachRemovalClick(layer, pointIndex) {
-    layer.on('click', function(e) {
-        if (!map.pm.globalRemovalModeEnabled()) return;
-        L.DomEvent.stopPropagation(e);
-        map.removeLayer(layer);
-        saveMapState();
-        if (pointIndex !== undefined && pointIndex !== null) {
-            syncParentQueryParams({ delete_point_idx: pointIndex.toString() });
-        }
-    });
-}
-
-var inputPoints = DATA_FROM_PYTHON;
-var coordCounts = {};
-if (Array.isArray(inputPoints)) {
-    inputPoints.forEach(function(pt, index) {
-        var dateStr = pt.date || "Базові дані";
-        if (!dateLayers[dateStr]) {
-            dateLayers[dateStr] = L.layerGroup().addTo(map);
-            layerControl.addOverlay(dateLayers[dateStr], "📅 " + dateStr);
-        }
-        if (pt.lat !== undefined && pt.lng !== undefined) {
-            var key = Number(pt.lat).toFixed(5) + "_" + Number(pt.lng).toFixed(5) + "_" + dateStr;
-            var dupIdx = coordCounts[key] || 0;
-            coordCounts[key] = dupIdx + 1;
-
-            var spreadLng = pt.lng + (dupIdx === 0 ? 0 : (dupIdx % 2 === 1 ? 0.0003 * Math.ceil(dupIdx / 2) : -0.0003 * Math.ceil(dupIdx / 2)));
-
-            var marker = L.marker([pt.lat, spreadLng], {
-                icon: L.icon({ iconUrl: pt.icon, iconSize: [32, 32], iconAnchor: [16, 16] })
-            });
-            marker.__rkhbPoint = true;
-            var labelHtml = "<div class='cbrn-military-lbl'><span>№" + (index + 1) + " " + pt.label + "</span><div class='cbrn-line-divider'></div><span class='cbrn-date-sub'>" + dateStr + "</span></div>";
-            marker.bindTooltip(labelHtml, {
-                permanent: true,
-                direction: dupIdx % 2 === 0 ? 'bottom' : 'top',
-                offset: [0, dupIdx % 2 === 0 ? 16 + dupIdx * 10 : -16 - dupIdx * 10],
-                className: 'leaflet-div-icon'
-            });
-            attachRemovalClick(marker, index);
-            marker.addTo(dateLayers[dateStr]);
-        }
-    });
-}
-
-var activeIcon = "", textMode = false, ellipseMode = false, isReconMode = false, markerMode = false;
-
-function clearModes() {
-    activeIcon = ""; textMode = false; ellipseMode = false; isReconMode = false; markerMode = false;
-    var sel = document.getElementById('signSelect');
-    if (sel) sel.value = "";
-    if (map.pm.globalDrawModeEnabled()) map.pm.disableDraw();
-}
-
-bindClick('clearAllMapBtn', function() {
-    if (!confirm("Ви дійсно бажаєте очистити всі знаки та маршрути з карти?")) return;
-    try { sessionStorage.removeItem('cbrn_map_view'); } catch (e) {}
-    map.eachLayer(function(layer) {
-        if (layer !== osmLayer && layer !== satLayer) map.removeLayer(layer);
-    });
-    Object.keys(dateLayers).forEach(function(k) { layerControl.removeLayer(dateLayers[k]); });
-    dateLayers = {};
-    saveMapState();
-    syncParentQueryParams({ clear_all: '1' });
-});
-
-async function geocodePlaceJS(query) {
-    if (!query) return null;
-    query = query.trim();
-    var parts = query.split(',');
-    if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
-        return { lat: parseFloat(parts[0].trim()), lng: parseFloat(parts[1].trim()) };
-    }
-    var searchStr = (query.toLowerCase().includes("україна") || query.toLowerCase().includes("ukraine")) ? query : query + ", Україна";
-    try {
-        var resP = await fetch("https://photon.komoot.io/api/?q=" + encodeURIComponent(searchStr) + "&limit=1");
-        var dataP = await resP.json();
-        if (dataP && dataP.features && dataP.features.length > 0) {
-            var coordsP = dataP.features[0].geometry.coordinates;
-            return { lat: coordsP[1], lng: coordsP[0] };
-        }
-    } catch (e) {}
-    try {
-        var resN = await fetch("https://nominatim.openstreetmap.org/search?format=json&q=" + encodeURIComponent(searchStr) + "&limit=1", { headers: { 'Accept-Language': 'uk,en' } });
-        var dataN = await resN.json();
-        if (dataN && dataN.length > 0) {
-            return { lat: parseFloat(dataN[0].lat), lng: parseFloat(dataN[0].lon) };
-        }
-    } catch (e) {}
-    return null;
-}
-
-bindClick('buildAutoRouteBtn', async function() {
-    var inputVal = document.getElementById('autoRouteInput').value.trim();
-    if (!inputVal) { alert("Введіть населені пункти через ';'"); return; }
-    var pointsList = inputVal.split(';').map(function(p) { return p.trim(); }).filter(function(p) { return p.length > 0; });
-    if (pointsList.length < 2) { alert("Введіть як мінімум 2 населені пункти"); return; }
-
-    var btn = document.getElementById('buildAutoRouteBtn');
-    btn.innerText = "⏳ Пошук...";
-    btn.disabled = true;
-
-    var coords = [];
-    for (var i = 0; i < pointsList.length; i++) {
-        var c = await geocodePlaceJS(pointsList[i]);
-        if (!c) {
-            alert("Не вдалося знайти: '" + pointsList[i] + "'");
-            btn.innerText = "Маршрут (автоматичний режим)";
-            btn.disabled = false;
-            return;
-        }
-        coords.push(c);
-    }
-
-    var coordsStr = coords.map(function(c) { return c.lng + "," + c.lat; }).join(";");
-    try {
-        var res = await fetch("https://router.project-osrm.org/route/v1/driving/" + coordsStr + "?overview=full&geometries=geojson");
-        var resData = await res.json();
-        if (resData.code === 'Ok') {
-            var routeData = resData.routes[0];
-            var distKm = (routeData.distance / 1000).toFixed(2);
-            var durMin = Math.round(routeData.duration / 60);
-            var labelName = "Маршрут: " + pointsList.join(" ➔ ") + " (" + distKm + " км, ~" + durMin + " хв)";
-            var rLayer = L.geoJSON(routeData.geometry, { style: { color: "#d97706", weight: 4, dashArray: "8, 8" } }).addTo(map);
-            rLayer.__cbrnType = 'autoRoute';
-            rLayer.__cbrnLabel = labelName;
-            rLayer.__cbrnPoints = routeData.geometry.coordinates.map(function(c) { return [c[1], c[0]]; });
-            rLayer.bindTooltip(labelName, { permanent: true, direction: 'center', className: 'route-label' });
-            attachRemovalClick(rLayer, null);
-            map.fitBounds(rLayer.getBounds(), { padding: [30, 30] });
-            saveMapState();
-        } else {
-            alert("Помилка побудови маршруту.");
-        }
-    } catch (err) {
-        alert("Помилка: " + err);
-    } finally {
-        btn.innerText = "Маршрут (автоматичний режим)";
-        btn.disabled = false;
-    }
-});
-
-var signMap = {
-    ICO_DETECT_RADIATION: ico_detect_radiation,
-    ICO_DETECT_CHEMICAL: ico_detect_chemical,
-    ICO_DETECT_BIOLOGICAL: ico_detect_biological,
-    ICO_CBRN_POST: ico_cbrn_post,
-    ICO_NUCLEAR_BLAST: ico_nuclear_blast,
-    ICO_BIOLOGICAL_HAZARD_SITE: ico_biological_hazard_site,
-    ICO_CHEMICAL_HAZARD_SITE: ico_chemical_hazard_site,
-    ICO_RADIOACTIVE_SITE: ico_radioactive_site,
-    ICO_CBRN_CONTAMINATION_AREA: ico_cbrn_contamination_area,
-    ICO_CBRN_RECON_AREA: ico_cbrn_recon_area,
-    ICO_DECON_AREA_SPECIAL: ico_decon_area_special,
-    ICO_DECON_POINT_SPECIAL: ico_decon_point_special
-};
-
-var signSelectEl = document.getElementById('signSelect');
-if (signSelectEl) {
-    signSelectEl.onchange = function(e) {
-        activeIcon = signMap[e.target.value] || "";
-        textMode = false; ellipseMode = false; isReconMode = false; markerMode = false;
-    };
-}
-
-bindClick('markerBtn', function() { clearModes(); markerMode = true; });
-bindClick('reconRouteBtn', function() {
-    clearModes(); isReconMode = true;
-    map.pm.enableDraw('Line', { snappable: true, pathOptions: { color: '#d97706', weight: 4, dashArray: '8, 8' } });
-});
-bindClick('textBtn', function() { clearModes(); textMode = true; });
-bindClick('ellipseBtn', function() { clearModes(); ellipseMode = true; });
-bindClick('stopBtn', function() { clearModes(); if (map.pm.globalRemovalModeEnabled()) map.pm.toggleGlobalRemovalMode(); });
-bindClick('deleteModeBtn', function() { clearModes(); map.pm.toggleGlobalRemovalMode(); });
-
-map.on('pm:create', function(e) {
-    var layer = e.layer;
-    if (e.shape === 'Line') {
-        layer.__cbrnType = 'route';
-        var latlngs = layer.getLatLngs(), totalDist = 0;
-        for (var i = 0; i < latlngs.length - 1; i++) totalDist += latlngs[i].distanceTo(latlngs[i + 1]);
-        var labelTxt = "Маршрут розвідки: " + (totalDist / 1000).toFixed(2) + " км";
-        layer.__cbrnLabel = labelTxt;
-        layer.setStyle({ color: '#d97706', weight: 4, dashArray: '8, 8' });
-        layer.bindTooltip(labelTxt, { permanent: true, direction: 'center', className: 'route-label' });
-    } else if (e.shape === 'Circle') {
-        layer.__cbrnType = 'circle';
-        var radius = layer.getRadius();
-        var rTxt = radius >= 1000 ? (radius / 1000).toFixed(2) + ' км' : Math.round(radius) + ' м';
-        layer.__cbrnLabel = "Радіус: " + rTxt;
-        layer.bindTooltip(layer.__cbrnLabel, { permanent: true, direction: 'center', className: 'route-label' });
-        layer.on('pm:change', function(ev) {
-            var newR = ev.layer.getRadius();
-            var newTxt = newR >= 1000 ? (newR / 1000).toFixed(2) + ' км' : Math.round(newR) + ' м';
-            ev.layer.__cbrnLabel = "Радіус: " + newTxt;
-            if (ev.layer.getTooltip()) ev.layer.setTooltipContent(ev.layer.__cbrnLabel);
-            saveMapState();
-        });
-    } else if (e.shape === 'Polygon' || e.shape === 'Rectangle') {
-        layer.__cbrnType = 'polygon';
-    }
-    attachRemovalClick(layer, null);
-    saveMapState();
-});
-
-bindClick('applyMeteoBtn', function() {
-    var windFromDeg = parseFloat(document.getElementById('windInput').value) || 0;
-    var windSpeed = parseFloat(document.getElementById('windSpeedInput').value) || 0;
-    var blowToDeg = (windFromDeg + 180) % 360;
-    document.getElementById('arrow').style.transform = 'rotate(' + blowToDeg + 'deg)';
-    document.getElementById('degInfo').innerText = windFromDeg + '°';
-    document.getElementById('speedInfo').innerText = windSpeed + ' м/с';
-});
-
-bindClick('printBtn', function() { window.print(); });
-
-map.on('click', function(e) {
-    var lat = e.latlng.lat, lng = e.latlng.lng;
-    if (window.parent && window.parent.document) {
-        var targetBox = window.parent.document.getElementById('pythonCoordBox');
-        if (targetBox) targetBox.innerHTML = "📍 " + lat.toFixed(5) + " , " + lng.toFixed(5);
-    }
-
-    if (!activeIcon && !textMode && !ellipseMode && !isReconMode && !markerMode) {
-        if (map.pm.globalRemovalModeEnabled()) return;
-        syncParentQueryParams({ click_lat: lat.toFixed(5), click_lng: lng.toFixed(5) });
-        return;
-    }
-
-    if (markerMode) {
-        var standardMarker = L.marker(e.latlng).addTo(map);
-        standardMarker.__cbrnType = 'sign';
-        standardMarker.__cbrnIcon = '';
-        standardMarker.bindTooltip("📍 " + lat.toFixed(5) + " , " + lng.toFixed(5), { direction: 'top', offset: [0, -10] });
-        attachRemovalClick(standardMarker, null);
-        saveMapState();
-        markerMode = false;
-        return;
-    }
-
-    if (activeIcon) {
-        var m = L.marker(e.latlng, { icon: L.icon({ iconUrl: activeIcon, iconSize: [32, 32], iconAnchor: [16, 16] }) }).addTo(map);
-        m.__cbrnType = 'sign';
-        m.__cbrnIcon = activeIcon;
-        attachRemovalClick(m, null);
-        saveMapState();
-        return;
-    }
-
-    if (textMode) {
-        var txt = prompt("Введіть оперативно-тактичний підпис:");
-        if (txt) {
-            var tm = L.marker(e.latlng, {
-                icon: L.divIcon({ className: 'leaflet-div-icon', html: "<span class='cbrn-military-lbl' style='font-size:13px;'>" + txt + "</span>" })
-            }).addTo(map);
-            tm.__cbrnType = 'text';
-            tm.__cbrnText = txt;
-            attachRemovalClick(tm, null);
-            saveMapState();
-        }
-        return;
-    }
-
-    if (ellipseMode) {
-        var inputL = prompt("Введіть загальну довжину зони розповсюдження L (у метрах):", "4000");
-        if (!inputL) return;
-        var totalLength = parseFloat(inputL);
-        if (isNaN(totalLength) || totalLength <= 0) return;
-
-        var rX = totalLength / 2.0;
-        var windFromDeg = parseFloat(document.getElementById('windInput').value) || 0;
-        var windSpeed = parseFloat(document.getElementById('windSpeedInput').value) || 0;
-        var widthFactor = windSpeed <= 1.5 ? 0.40 : (windSpeed <= 4.0 ? 0.25 : 0.15);
-        var rY = rX * widthFactor;
-
-        var shapes = [
-            { radiusX: rX * 1.0, radiusY: rY * 1.0, level: "AEGL-1", color: "#ffcc00", opacity: 0.25 },
-            { radiusX: rX * 0.6, radiusY: rY * 0.6, level: "AEGL-2", color: "#ff9900", opacity: 0.40 },
-            { radiusX: rX * 0.3, radiusY: rY * 0.3, level: "AEGL-3", color: "#cc0000", opacity: 0.65 }
-        ];
-        renderAeglGroup(e.latlng, shapes, windFromDeg, windSpeed);
-        clearModes();
-    }
-});
-
-function renderAeglGroup(ellipseCenter, shapes, windFromDeg, windSpeed) {
-    shapes.sort(function(a, b) { return b.radiusX - a.radiusX; });
-    var blowToRad = ((windFromDeg + 180) % 360) * Math.PI / 180.0;
-    var cosLat = Math.cos(ellipseCenter.lat * Math.PI / 180.0);
-
-    shapes.forEach(function(s) {
-        var points = [];
-        for (var i = 0; i <= 64; i++) {
-            var angle = (i / 64.0) * 2.0 * Math.PI;
-            var x = s.radiusY * Math.cos(angle);
-            var y = s.radiusX * Math.sin(angle);
-            var rotatedDx = x * Math.cos(blowToRad) + (y + s.radiusX) * Math.sin(blowToRad);
-            var rotatedDy = -x * Math.sin(blowToRad) + (y + s.radiusX) * Math.cos(blowToRad);
-            points.push([ellipseCenter.lat + rotatedDy / 111320.0, ellipseCenter.lng + rotatedDx / (111320.0 * cosLat)]);
-        }
-        var poly = L.polygon(points, { color: 'black', weight: 1, fillColor: s.color, fillOpacity: s.opacity }).addTo(map);
-        var infoTxt = "<b>" + s.level + "</b><br>Довжина зони: " + Math.round(s.radiusX * 2) + " м<br>Ширина: " + Math.round(s.radiusY * 2) + " м<br>Вітер (звідки): " + windFromDeg + "°, " + windSpeed + " м/с";
-        poly.__cbrnType = 'polygon';
-        poly.__cbrnLabel = infoTxt;
-        poly.bindTooltip(infoTxt, { permanent: false, direction: 'center' });
-        attachRemovalClick(poly, null);
-    });
-    saveMapState();
-}
-
-function restoreMapObjects(objects) {
-    if (!Array.isArray(objects)) return;
-    objects.forEach(function(obj) {
-        try {
-            if (obj.type === 'circle') {
-                var cLayer = L.circle([obj.lat, obj.lng], {
-                    radius: obj.radius, color: obj.color || '#d97706',
-                    fillColor: obj.fillColor || '#FFD600',
-                    fillOpacity: obj.fillOpacity !== undefined ? obj.fillOpacity : 0.35,
-                    weight: obj.weight || 4
-                }).addTo(map);
-                cLayer.__cbrnType = 'circle';
-                cLayer.__cbrnLabel = obj.label || '';
-                if (cLayer.__cbrnLabel) cLayer.bindTooltip(cLayer.__cbrnLabel, { permanent: true, direction: 'center', className: 'route-label' });
-                cLayer.on('pm:change', function(ev) {
-                    var newR = ev.layer.getRadius();
-                    ev.layer.__cbrnLabel = newR >= 1000 ? 'Радіус: ' + (newR / 1000).toFixed(2) + ' км' : 'Радіус: ' + Math.round(newR) + ' м';
-                    if (ev.layer.getTooltip()) ev.layer.setTooltipContent(ev.layer.__cbrnLabel);
-                    saveMapState();
-                });
-                attachRemovalClick(cLayer, null);
-            } else if (obj.type === 'polygon') {
-                var pLayer = L.polygon(obj.points || [], {
-                    color: obj.color || 'black', weight: obj.weight || 1,
-                    fillColor: obj.fillColor || '#FFD600',
-                    fillOpacity: obj.fillOpacity !== undefined ? obj.fillOpacity : 0.35
-                }).addTo(map);
-                pLayer.__cbrnType = 'polygon';
-                pLayer.__cbrnLabel = obj.label || '';
-                if (pLayer.__cbrnLabel) pLayer.bindTooltip(pLayer.__cbrnLabel, { permanent: false, direction: 'center' });
-                attachRemovalClick(pLayer, null);
-            } else if (obj.type === 'route' || obj.type === 'autoRoute') {
-                var rRestored = L.polyline(obj.points || [], {
-                    color: obj.color || '#d97706', weight: obj.weight || 4, dashArray: obj.dashArray || '8, 8'
-                }).addTo(map);
-                rRestored.__cbrnType = obj.type;
-                rRestored.__cbrnLabel = obj.label || '';
-                if (rRestored.__cbrnLabel) rRestored.bindTooltip(rRestored.__cbrnLabel, { permanent: true, direction: 'center', className: 'route-label' });
-                if (obj.type === 'autoRoute') rRestored.__cbrnPoints = obj.points || [];
-                attachRemovalClick(rRestored, null);
-            } else if (obj.type === 'sign') {
-                var sRestored = obj.icon
-                    ? L.marker([obj.lat, obj.lng], { icon: L.icon({ iconUrl: obj.icon, iconSize: obj.size || [32, 32], iconAnchor: [16, 16] }) }).addTo(map)
-                    : L.marker([obj.lat, obj.lng]).addTo(map);
-                if (!obj.icon) {
-                    sRestored.bindTooltip("📍 " + Number(obj.lat).toFixed(5) + " , " + Number(obj.lng).toFixed(5), { direction: 'top', offset: [0, -10] });
-                }
-                sRestored.__cbrnType = 'sign';
-                sRestored.__cbrnIcon = obj.icon || '';
-                attachRemovalClick(sRestored, null);
-            } else if (obj.type === 'text') {
-                var tRestored = L.marker([obj.lat, obj.lng], {
-                    icon: L.divIcon({ className: 'leaflet-div-icon', html: "<span class='cbrn-military-lbl' style='font-size:13px;'>" + obj.text + "</span>" })
-                }).addTo(map);
-                tRestored.__cbrnType = 'text';
-                tRestored.__cbrnText = obj.text || '';
-                attachRemovalClick(tRestored, null);
-            }
-        } catch (restoreErr) {
-            console.warn("Помилка відновлення об'єкта карти:", restoreErr);
-        }
-    });
-}
-
-restoreMapObjects(SAVED_MAP_OBJECTS);
-
-var viewSyncTimer = null;
-var isRestoringView = true;
-
-map.whenReady(function() {
-    setTimeout(function() { isRestoringView = false; }, 250);
-});
-
-map.on('moveend zoomend', function() {
-    if (isRestoringView) return;
-
-    var c = map.getCenter();
-    var z = map.getZoom();
-    var viewPayload = { center: [Number(c.lat.toFixed(5)), Number(c.lng.toFixed(5))], zoom: z };
-
-    try {
-        sessionStorage.setItem('cbrn_map_view', JSON.stringify(viewPayload));
-    } catch (e) {}
-
-    clearTimeout(viewSyncTimer);
-    viewSyncTimer = setTimeout(function() {
-        syncParentQueryParams({
-            view_lat: viewPayload.center[0].toString(),
-            view_lng: viewPayload.center[1].toString(),
-            view_zoom: viewPayload.zoom.toString()
-        });
-    }, 200);
-});
-</script>
-</body>
-</html>
-"""
-
-replacements = {
-    "__POINTS_JSON__": points_json,
-    "__MAP_OBJECTS_JSON__": map_objects_json,
-    "__MAP_VIEW_JSON__": map_view_json,
-    "__SRC_BIOLOGICAL_HAZARD_SITE__": SRC_BIOLOGICAL_HAZARD_SITE,
-    "__SRC_CBRN_CONTAMINATION_AREA__": SRC_CBRN_CONTAMINATION_AREA,
-    "__SRC_CBRN_POST__": SRC_CBRN_POST,
-    "__SRC_CBRN_RECON_AREA__": SRC_CBRN_RECON_AREA,
-    "__SRC_CHEMICAL_HAZARD_SITE__": SRC_CHEMICAL_HAZARD_SITE,
-    "__SRC_DECON_AREA_SPECIAL__": SRC_DECON_AREA_SPECIAL,
-    "__SRC_DECON_POINT_SPECIAL__": SRC_DECON_POINT_SPECIAL,
-    "__SRC_DETECT_BIOLOGICAL__": SRC_DETECT_BIOLOGICAL,
-    "__SRC_DETECT_CHEMICAL__": SRC_DETECT_CHEMICAL,
-    "__SRC_DETECT_RADIATION__": SRC_DETECT_RADIATION,
-    "__SRC_NUCLEAR_BLAST__": SRC_NUCLEAR_BLAST,
-    "__SRC_RADIOACTIVE_SITE__": SRC_RADIOACTIVE_SITE,
-}
-
-rendered_html = html_map_template
-for placeholder, value in replacements.items():
-    rendered_html = rendered_html.replace(placeholder, value)
-
-with col_map:
-    components.html(rendered_html, height=720, scrolling=False)
+            objects.push({ type
