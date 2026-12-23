@@ -10,7 +10,7 @@ st.set_page_config(page_title="Платформа ХБРЯ", layout="wide")
 
 
 # ============================================================
-# СТИЛИ STREAMLIT
+# СТИЛІ STREAMLIT
 # ============================================================
 
 st.markdown(
@@ -140,6 +140,9 @@ if "lat_input" not in st.session_state:
 if "lng_input" not in st.session_state:
     st.session_state.lng_input = round(float(st.session_state.captured_lng), 5)
 
+if "last_click_nonce" not in st.session_state:
+    st.session_state.last_click_nonce = ""
+
 if "map_center" not in st.session_state:
     st.session_state.map_center = [48.3, 31.1]
 
@@ -148,7 +151,7 @@ if "map_zoom" not in st.session_state:
 
 
 # ============================================================
-# ВОССТАНОВЛЕНИЕ СОСТОЯНИЯ КАРТЫ И МАСШТАБА
+# ВІДНОВЛЕННЯ СТАНУ КАРТИ ТА МАСШТАБУ
 # ============================================================
 
 if "map_state" in st.query_params:
@@ -173,7 +176,7 @@ if all(k in st.query_params for k in ("view_lat", "view_lng", "view_zoom")):
 
 
 # ============================================================
-# ПОЛНОЕ ОЧИЩЕНИЕ
+# ПОВНЕ ОЧИЩЕННЯ
 # ============================================================
 
 if "clear_all" in st.query_params:
@@ -183,6 +186,7 @@ if "clear_all" in st.query_params:
     st.session_state.captured_lng = 30.52000
     st.session_state.lat_input = 50.45000
     st.session_state.lng_input = 30.52000
+    st.session_state.last_click_nonce = ""
     st.session_state.map_center = [48.3, 31.1]
     st.session_state.map_zoom = 6
     st.query_params.clear()
@@ -190,7 +194,7 @@ if "clear_all" in st.query_params:
 
 
 # ============================================================
-# УДАЛЕНИЕ ТОЧКИ РАЗВЕДКИ
+# ВИДАЛЕННЯ ТОЧКИ РОЗВІДКИ
 # ============================================================
 
 if "delete_point_idx" in st.query_params:
@@ -205,32 +209,40 @@ if "delete_point_idx" in st.query_params:
 
 
 # ============================================================
-# КООРДИНАТЫ КЛИКА ПО КАРТЕ (ДО 5 ЗНАКІВ + СИНХРОНІЗАЦІЯ)
+# КООРДИНАТИ КЛІКУ ПО КАРТІ (ДО 5 ЗНАКІВ + CLICK_NONCE)
 # ============================================================
 
 if "click_lat" in st.query_params and "click_lng" in st.query_params:
     try:
         new_lat = round(float(st.query_params["click_lat"]), 5)
         new_lng = round(float(st.query_params["click_lng"]), 5)
+        click_nonce = str(st.query_params.get("click_nonce", "")).strip()
 
         del st.query_params["click_lat"]
         del st.query_params["click_lng"]
+        if "click_nonce" in st.query_params:
+            del st.query_params["click_nonce"]
 
-        if (
+        coords_changed = (
             abs(new_lat - st.session_state.captured_lat) > 1e-6
             or abs(new_lng - st.session_state.captured_lng) > 1e-6
-        ):
+        )
+        nonce_changed = bool(click_nonce) and click_nonce != st.session_state.last_click_nonce
+
+        if coords_changed or nonce_changed:
             st.session_state.captured_lat = new_lat
             st.session_state.captured_lng = new_lng
             st.session_state.lat_input = new_lat
             st.session_state.lng_input = new_lng
+            if click_nonce:
+                st.session_state.last_click_nonce = click_nonce
             st.rerun()
     except (ValueError, TypeError):
         pass
 
 
 # ============================================================
-# ПРАВАЯ ПАНЕЛЬ
+# ПРАВА ПАНЕЛЬ
 # ============================================================
 
 with col_gui:
@@ -375,7 +387,7 @@ with col_gui:
             st.error(f"Помилка: {str(e)}")
 
     # ========================================================
-    # ТАБЛИЦА ТОЧЕК (З НОМЕРОМ ТА ДАТОЮ)
+    # ТАБЛИЦЯ ТОЧОК (З НОМЕРОМ ТА ДАТОЮ)
     # ========================================================
 
     if st.session_state.rkhb_points:
@@ -393,7 +405,7 @@ with col_gui:
 
 
 # ============================================================
-# JSON ДАННЫЕ
+# JSON ДАНІ
 # ============================================================
 
 points_json = json.dumps(st.session_state.rkhb_points, ensure_ascii=False)
@@ -407,7 +419,7 @@ map_view_json = json.dumps(
 
 
 # ============================================================
-# HTML / JAVASCRIPT КАРТЫ
+# HTML / JAVASCRIPT КАРТИ
 # ============================================================
 
 html_map_template = """<!DOCTYPE html>
@@ -581,8 +593,8 @@ function getInitialView() {
 
 var initialView = getInitialView();
 var map = L.map('map', { zoomControl: true }).setView(initialView.center, initialView.zoom);
-var osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
-var satLayer = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { attribution: '© Google' });
+var osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' });
+var satLayer = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { attribution: '&copy; Google' });
 osmLayer.addTo(map);
 
 map.pm.addControls({
@@ -709,35 +721,22 @@ function attachRemovalClick(layer, pointIndex) {
 }
 
 var inputPoints = DATA_FROM_PYTHON;
-var coordCounts = {};
 if (Array.isArray(inputPoints)) {
     inputPoints.forEach(function(pt, index) {
         if (pt.lat !== undefined && pt.lng !== undefined) {
             var lat5 = Number(Number(pt.lat).toFixed(5));
             var lng5 = Number(Number(pt.lng).toFixed(5));
-            var key = lat5.toFixed(5) + "_" + lng5.toFixed(5);
-            var dupIdx = coordCounts[key] || 0;
-            coordCounts[key] = dupIdx + 1;
 
-            var spreadLng = lng5 + (
-                dupIdx === 0
-                    ? 0
-                    : (dupIdx % 2 === 1 ? 0.00025 * Math.ceil(dupIdx / 2) : -0.00025 * Math.ceil(dupIdx / 2))
-            );
-
-            var marker = L.marker([lat5, spreadLng], {
+            var marker = L.marker([lat5, lng5], {
                 icon: L.icon({ iconUrl: pt.icon, iconSize: [32, 32], iconAnchor: [16, 16] })
             });
             marker.__rkhbPoint = true;
 
             var labelHtml = "<div class='cbrn-military-lbl'><span>№" + (index + 1) + " " + pt.label + "</span></div>";
-            var zoom = map.getZoom();
-            var yOffset = (dupIdx % 2 === 0 ? 18 : -18) + (dupIdx * (zoom >= 14 ? 14 : 8));
-
             marker.bindTooltip(labelHtml, {
                 permanent: true,
-                direction: dupIdx % 2 === 0 ? 'bottom' : 'top',
-                offset: [0, yOffset],
+                direction: 'bottom',
+                offset: [0, 18],
                 className: 'leaflet-div-icon'
             });
 
@@ -934,7 +933,11 @@ map.on('click', function(e) {
 
     if (!activeIcon && !textMode && !ellipseMode && !isReconMode && !markerMode) {
         if (map.pm.globalRemovalModeEnabled()) return;
-        syncParentQueryParams({ click_lat: lat.toFixed(5), click_lng: lng.toFixed(5) });
+        syncParentQueryParams({
+            click_lat: lat.toFixed(5),
+            click_lng: lng.toFixed(5),
+            click_nonce: Date.now().toString() + "_" + Math.random().toString(36).slice(2, 7)
+        });
         return;
     }
 
