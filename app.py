@@ -129,6 +129,12 @@ if "lat_input" not in st.session_state:
 if "lng_input" not in st.session_state:
     st.session_state.lng_input = st.session_state.captured_lng
 
+if "map_center" not in st.session_state:
+    st.session_state.map_center = [48.3, 31.1]
+
+if "map_zoom" not in st.session_state:
+    st.session_state.map_zoom = 6
+
 
 # ============================================================
 # ВОССТАНОВЛЕНИЕ СОСТОЯНИЯ КАРТЫ
@@ -143,6 +149,17 @@ if "map_state" in st.query_params:
     except (json.JSONDecodeError, TypeError, ValueError):
         pass
 
+if all(k in st.query_params for k in ("view_lat", "view_lng", "view_zoom")):
+    try:
+        v_lat = float(st.query_params["view_lat"])
+        v_lng = float(st.query_params["view_lng"])
+        v_zoom = int(float(st.query_params["view_zoom"]))
+        if -90 <= v_lat <= 90 and -180 <= v_lng <= 180 and 1 <= v_zoom <= 19:
+            st.session_state.map_center = [v_lat, v_lng]
+            st.session_state.map_zoom = v_zoom
+    except (ValueError, TypeError):
+        pass
+
 
 # ============================================================
 # ПОЛНОЕ ОЧИЩЕНИЕ
@@ -155,6 +172,8 @@ if "clear_all" in st.query_params:
     st.session_state.captured_lng = 30.5200
     st.session_state.lat_input = 50.4500
     st.session_state.lng_input = 30.5200
+    st.session_state.map_center = [48.3, 31.1]
+    st.session_state.map_zoom = 6
     st.query_params.clear()
     st.rerun()
 
@@ -256,15 +275,24 @@ with col_gui:
         st.caption(f"📅 Дата фіксації (авто): {m_date}")
 
         if st.button("Нанести точку на карту", type="primary", key="add_point_btn"):
+            new_lat = float(m_lat)
+            new_lng = float(m_lon)
+            st.session_state.captured_lat = new_lat
+            st.session_state.captured_lng = new_lng
+            st.session_state.map_center = [new_lat, new_lng]
+            st.session_state.map_zoom = max(int(st.session_state.map_zoom), 13)
             st.session_state.rkhb_points.append(
                 {
-                    "lat": float(m_lat),
-                    "lng": float(m_lon),
+                    "lat": new_lat,
+                    "lng": new_lng,
                     "label": lbl,
                     "date": m_date,
                     "icon": ico,
                 }
             )
+            st.query_params["view_lat"] = f"{new_lat:.6f}"
+            st.query_params["view_lng"] = f"{new_lng:.6f}"
+            st.query_params["view_zoom"] = str(st.session_state.map_zoom)
             st.rerun()
 
     st.divider()
@@ -327,6 +355,15 @@ with col_gui:
                             }
                         )
 
+                    if st.session_state.rkhb_points:
+                        last_pt = st.session_state.rkhb_points[-1]
+                        c_lat = float(last_pt["lat"])
+                        c_lng = float(last_pt["lng"])
+                        st.session_state.map_center = [c_lat, c_lng]
+                        st.session_state.map_zoom = max(int(st.session_state.map_zoom), 12)
+                        st.query_params["view_lat"] = f"{c_lat:.6f}"
+                        st.query_params["view_lng"] = f"{c_lng:.6f}"
+                        st.query_params["view_zoom"] = str(st.session_state.map_zoom)
                     st.rerun()
 
         except Exception as e:
@@ -353,6 +390,12 @@ with col_gui:
 
 points_json = json.dumps(st.session_state.rkhb_points, ensure_ascii=False)
 map_objects_json = json.dumps(st.session_state.map_objects, ensure_ascii=False)
+map_view_json = json.dumps(
+    {
+        "center": st.session_state.map_center,
+        "zoom": st.session_state.map_zoom,
+    }
+)
 
 
 # ============================================================
@@ -478,6 +521,7 @@ html, body {
 <script>
 var DATA_FROM_PYTHON = __POINTS_JSON__;
 var SAVED_MAP_OBJECTS = __MAP_OBJECTS_JSON__;
+var SAVED_MAP_VIEW = __MAP_VIEW_JSON__;
 
 var ico_biological_hazard_site = "__SRC_BIOLOGICAL_HAZARD_SITE__";
 var ico_cbrn_contamination_area = "__SRC_CBRN_CONTAMINATION_AREA__";
@@ -492,7 +536,23 @@ var ico_detect_radiation = "__SRC_DETECT_RADIATION__";
 var ico_nuclear_blast = "__SRC_NUCLEAR_BLAST__";
 var ico_radioactive_site = "__SRC_RADIOACTIVE_SITE__";
 
-var map = L.map('map', { zoomControl: true }).setView([48.3, 31.1], 6);
+function getInitialMapView() {
+    if (SAVED_MAP_VIEW && Array.isArray(SAVED_MAP_VIEW.center) && typeof SAVED_MAP_VIEW.zoom === 'number') {
+        var isDefault = (SAVED_MAP_VIEW.center[0] === 48.3 && SAVED_MAP_VIEW.center[1] === 31.1 && SAVED_MAP_VIEW.zoom === 6);
+        if (!isDefault) return SAVED_MAP_VIEW;
+    }
+    try {
+        var cached = sessionStorage.getItem('cbrn_map_view_app5');
+        if (cached) {
+            var parsed = JSON.parse(cached);
+            if (Array.isArray(parsed.center) && typeof parsed.zoom === 'number') return parsed;
+        }
+    } catch (e) {}
+    return SAVED_MAP_VIEW || { center: [48.3, 31.1], zoom: 6 };
+}
+
+var initialView = getInitialMapView();
+var map = L.map('map', { zoomControl: true }).setView(initialView.center, initialView.zoom);
 var osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' });
 var satLayer = L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { attribution: '© Google' });
 osmLayer.addTo(map);
@@ -655,6 +715,7 @@ bindClick('clearAllMapBtn', function() {
     map.eachLayer(function(layer) {
         if (layer !== osmLayer && layer !== satLayer) map.removeLayer(layer);
     });
+    try { sessionStorage.removeItem('cbrn_map_view_app5'); } catch (e) {}
     Object.keys(dateLayers).forEach(function(k) { layerControl.removeLayer(dateLayers[k]); });
     dateLayers = {};
     saveMapState();
@@ -970,6 +1031,25 @@ function restoreMapObjects(objects) {
 }
 
 restoreMapObjects(SAVED_MAP_OBJECTS);
+
+var viewSyncTimer = null;
+var isRestoringView = true;
+map.whenReady(function() { setTimeout(function() { isRestoringView = false; }, 250); });
+map.on('moveend zoomend', function() {
+    if (isRestoringView) return;
+    var c = map.getCenter();
+    var z = map.getZoom();
+    var viewPayload = { center: [Number(c.lat.toFixed(6)), Number(c.lng.toFixed(6))], zoom: z };
+    try { sessionStorage.setItem('cbrn_map_view_app5', JSON.stringify(viewPayload)); } catch (e) {}
+    clearTimeout(viewSyncTimer);
+    viewSyncTimer = setTimeout(function() {
+        syncParentQueryParams({
+            view_lat: viewPayload.center[0].toString(),
+            view_lng: viewPayload.center[1].toString(),
+            view_zoom: viewPayload.zoom.toString()
+        });
+    }, 200);
+});
 </script>
 </body>
 </html>
@@ -978,6 +1058,7 @@ restoreMapObjects(SAVED_MAP_OBJECTS);
 replacements = {
     "__POINTS_JSON__": points_json,
     "__MAP_OBJECTS_JSON__": map_objects_json,
+    "__MAP_VIEW_JSON__": map_view_json,
     "__SRC_BIOLOGICAL_HAZARD_SITE__": SRC_BIOLOGICAL_HAZARD_SITE,
     "__SRC_CBRN_CONTAMINATION_AREA__": SRC_CBRN_CONTAMINATION_AREA,
     "__SRC_CBRN_POST__": SRC_CBRN_POST,
